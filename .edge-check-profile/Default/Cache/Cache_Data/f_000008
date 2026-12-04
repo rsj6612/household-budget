@@ -1,0 +1,1123 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/FixedExpenseManager.tsx");import __vite__cjsImport0_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=9079e34e"; const jsxDEV = __vite__cjsImport0_react_jsxDevRuntime["jsxDEV"];
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
+let prevRefreshReg;
+let prevRefreshSig;
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+  prevRefreshReg = window.$RefreshReg$;
+  prevRefreshSig = window.$RefreshSig$;
+  window.$RefreshReg$ = RefreshRuntime.getRefreshReg("C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx");
+  window.$RefreshSig$ = RefreshRuntime.createSignatureFunctionForTransform;
+}
+var _s = $RefreshSig$();
+import __vite__cjsImport3_react from "/node_modules/.vite/deps/react.js?v=9079e34e"; const useEffect = __vite__cjsImport3_react["useEffect"]; const useMemo = __vite__cjsImport3_react["useMemo"]; const useState = __vite__cjsImport3_react["useState"];
+import { fixedExpenseRepository } from "/src/fixedExpenseRepository.ts";
+import { getNextRecurringDate, getRecurringDates } from "/src/fixedExpenseUtils.ts";
+import { transactionRepository } from "/src/transactionRepository.ts";
+const currency = (amount) => new Intl.NumberFormat("ko-KR").format(amount);
+const monthLabel = (month) => {
+  const [year, number] = month.split("-").map(Number);
+  return `${year}년 ${number}월`;
+};
+const typeName = (type) => type === "income" ? "고정 수입" : type === "saving" ? "저축 계획" : "고정 지출";
+const recurrenceName = (recurrence) => recurrence === "weekly" ? "매주" : recurrence === "yearly" ? "매년" : "매월";
+const dateMonth = (date) => Number(date.slice(5, 7));
+const todayKey = () => {
+  const now = /* @__PURE__ */ new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+const emptyInput = (categories, type = "expense") => ({
+  name: "",
+  amount: 0,
+  category: categories.find((item) => item.kind === (type === "income" ? "income" : "expense"))?.name || (type === "saving" ? "저축" : type === "income" ? "급여" : "주거·공과금"),
+  payment_method: "계좌이체",
+  due_day: 1,
+  memo: "",
+  active: true,
+  type,
+  recurrence: "monthly",
+  start_date: `${(/* @__PURE__ */ new Date()).getFullYear()}-${String((/* @__PURE__ */ new Date()).getMonth() + 1).padStart(2, "0")}-01`,
+  due_month: (/* @__PURE__ */ new Date()).getMonth() + 1
+});
+const legacyKind = (item) => item.type === "income" ? "income" : "expense";
+export default function FixedExpenseManager({ month, categories, onTransactionsCreated }) {
+  _s();
+  const [items, setItems] = useState([]);
+  const [occurrences, setOccurrences] = useState([]);
+  const [form, setForm] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [filterType, setFilterType] = useState("all");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [showTypeDialog, setShowTypeDialog] = useState(false);
+  const refresh = () => {
+    const next = fixedExpenseRepository.list();
+    setItems(next);
+    const rows = [];
+    next.filter((item) => item.active).forEach((item) => {
+      getRecurringDates(item, month).forEach((date) => {
+        const status = fixedExpenseRepository.generationStatus(month, item.id, date);
+        rows.push({ item, date, status: status?.status || "preview", transactionId: status?.transaction_id });
+      });
+    });
+    rows.sort((left, right) => left.date.localeCompare(right.date) || left.item.name.localeCompare(right.item.name));
+    setOccurrences(rows);
+  };
+  useEffect(() => {
+    try {
+      refresh();
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "정기 거래 정보를 불러오지 못했습니다.");
+    }
+  }, [month]);
+  const visibleItems = useMemo(() => filterType === "all" ? items : items.filter((item) => (item.type || "expense") === filterType), [items, filterType]);
+  const pendingOccurrences = useMemo(() => occurrences.filter((row) => row.status !== "completed"), [occurrences]);
+  const completedOccurrences = useMemo(() => occurrences.filter((row) => row.status === "completed"), [occurrences]);
+  const totals = useMemo(() => {
+    return occurrences.reduce((result, row) => {
+      const target = row.item.type === "income" ? "income" : row.item.type === "saving" ? "saving" : "expense";
+      result[target].expected += BigInt(row.item.amount);
+      if (row.status === "completed") result[target].confirmed += BigInt(row.item.amount);
+      else
+        result[target].preview += BigInt(row.item.amount);
+      return result;
+    }, {
+      income: { expected: 0n, confirmed: 0n, preview: 0n },
+      expense: { expected: 0n, confirmed: 0n, preview: 0n },
+      saving: { expected: 0n, confirmed: 0n, preview: 0n }
+    });
+  }, [occurrences]);
+  const nextOccurrence = occurrences[0];
+  const today = todayKey();
+  const openCreate = (type = "expense") => {
+    setEditingId(null);
+    setForm(emptyInput(categories, type));
+    setError("");
+    setNotice("");
+  };
+  const openEdit = (item) => {
+    setEditingId(item.id);
+    setForm({ name: item.name, amount: item.amount, category: item.category, payment_method: item.payment_method, due_day: item.due_day, memo: item.memo, active: item.active, type: item.type || "expense", recurrence: item.recurrence || "monthly", start_date: item.start_date || `${month}-01`, due_month: item.due_month || dateMonth(item.start_date || `${month}-01`) });
+    setError("");
+  };
+  const saveItem = (event) => {
+    event.preventDefault();
+    if (!form) return;
+    const startDate = form.start_date || `${month}-01`;
+    const data = { ...form, start_date: startDate, due_month: form.due_month || dateMonth(startDate), type: form.type || "expense", recurrence: form.recurrence || "monthly", name: form.name.trim(), amount: Number(form.amount), category: form.category.trim(), payment_method: form.payment_method.trim(), memo: form.memo.trim() };
+    if (!data.name || !data.category || !data.payment_method) {
+      setError("이름, 항목, 결제 수단을 입력해 주세요.");
+      return;
+    }
+    if (!Number.isSafeInteger(data.amount) || data.amount <= 0) {
+      setError("금액은 0보다 큰 원 단위 정수여야 합니다.");
+      return;
+    }
+    const parsedStartDate = /* @__PURE__ */ new Date(`${startDate}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(parsedStartDate.getTime()) || parsedStartDate.toISOString().slice(0, 10) !== startDate) {
+      setError("올바른 시작일을 입력해 주세요.");
+      return;
+    }
+    if (!Number.isInteger(data.due_day) || data.due_day < 1 || data.due_day > 31 || !Number.isInteger(data.due_month) || data.due_month < 1 || data.due_month > 12) {
+      setError("예정일 또는 연간 예정 월을 확인해 주세요.");
+      return;
+    }
+    try {
+      if (editingId) fixedExpenseRepository.update(editingId, data);
+      else fixedExpenseRepository.create(data);
+      refresh();
+      setForm(null);
+      setEditingId(null);
+      setError("");
+      setNotice(editingId ? "정기 항목을 수정했습니다. 이미 생성된 거래 기록은 유지됩니다." : "정기 항목을 저장했습니다. 거래는 미리보기 상태이며 아직 생성되지 않았습니다.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "정기 항목을 저장하지 못했습니다.");
+    }
+  };
+  const toggleActive = (item) => {
+    try {
+      const { id, created_at: _createdAt, updated_at: _updatedAt, ...rest } = item;
+      fixedExpenseRepository.update(id, { ...rest, type: item.type || "expense", recurrence: item.recurrence || "monthly", start_date: item.start_date || `${month}-01`, due_month: item.due_month || dateMonth(item.start_date || `${month}-01`), active: !item.active });
+      refresh();
+      setNotice(item.active ? `‘${item.name}’을(를) 비활성화했습니다.` : `‘${item.name}’을(를) 활성화했습니다.`);
+      setError("");
+    } catch (toggleError) {
+      setError(toggleError instanceof Error ? toggleError.message : "상태를 변경하지 못했습니다.");
+    }
+  };
+  const deleteItem = (item) => {
+    if (!window.confirm(`‘${item.name}’ 정기 항목을 삭제할까요? 생성된 거래 기록은 삭제되지 않습니다.`)) return;
+    try {
+      fixedExpenseRepository.delete(item.id);
+      refresh();
+      setNotice("정기 항목을 삭제했습니다. 기존 거래 기록은 유지됩니다.");
+      setError("");
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "정기 항목을 삭제하지 못했습니다.");
+    }
+  };
+  const generate = async () => {
+    if (busy || pendingOccurrences.length === 0) return;
+    const description = pendingOccurrences.map((row) => `${typeName(row.item.type || "expense")} · ${row.item.name} · ${row.date} · ${currency(row.item.amount)}원${row.status === "pending" ? " · 저장 확인 후 안전하게 재시도" : ""}`).join("\n");
+    const totals2 = pendingOccurrences.reduce((sum, row) => {
+      const type = row.item.type || "expense";
+      sum[type] += BigInt(row.item.amount);
+      return sum;
+    }, { income: 0n, expense: 0n, saving: 0n });
+    if (!window.confirm(`${monthLabel(month)} 정기 거래 ${pendingOccurrences.length}건을 생성합니다.
+수입 ${currency(totals2.income)}원 · 소비 지출 ${currency(totals2.expense)}원 · 저축 계획 ${currency(totals2.saving)}원
+
+${description}
+
+저장할까요?`)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const created = [];
+    const failures = [];
+    for (const row of pendingOccurrences) {
+      const item = row.item;
+      const kind = legacyKind(item);
+      const snapshot = {
+        name: item.name,
+        date: row.date,
+        amount: item.amount,
+        category: item.category,
+        payment_method: item.payment_method,
+        memo: [item.memo, item.type === "saving" ? `정기 저축 계획 납입: ${item.name} (자산 이체 아님)` : `정기 ${item.type === "income" ? "수입" : "지출"}: ${item.name}`].filter(Boolean).join(" · "),
+        kind
+      };
+      try {
+        const reservation = fixedExpenseRepository.generationStatus(month, item.id, row.date) || await fixedExpenseRepository.reserveGeneration(month, item.id, snapshot, row.date);
+        if (!reservation) continue;
+        const record = await transactionRepository.create({ date: reservation.snapshot.date, amount: reservation.snapshot.amount, category: reservation.snapshot.category, payment_method: reservation.snapshot.payment_method, memo: reservation.snapshot.memo, kind: reservation.snapshot.kind || kind }, { idempotencyId: reservation.transaction_id });
+        if (!created.some((existing) => existing.id === record.id)) created.push(record);
+        fixedExpenseRepository.markGenerated(month, item.id, reservation.transaction_id, row.date);
+      } catch (generationError) {
+        try {
+          const saved = await transactionRepository.list({ fromDate: `${month}-01`, toDate: `${month}-31` });
+          const existing = saved.find((record) => record.id === row.transactionId);
+          if (existing) {
+            if (!created.some((record) => record.id === existing.id)) created.push(existing);
+            fixedExpenseRepository.markGenerated(month, item.id, existing.id, row.date);
+          } else
+            failures.push(`${item.name} (${row.date}): ${generationError instanceof Error ? generationError.message : "저장 실패"}`);
+        } catch {
+          failures.push(`${item.name} (${row.date}): 거래 저장 결과를 확인하지 못했습니다.`);
+        }
+      }
+    }
+    if (created.length) onTransactionsCreated(created);
+    try {
+      refresh();
+    } catch (refreshError) {
+      failures.push(refreshError instanceof Error ? refreshError.message : "상태를 새로 불러오지 못했습니다.");
+    }
+    if (failures.length) setError(`일부 항목 처리 실패: ${failures.join(" / ")}`);
+    else if (created.length) setNotice(`${created.length}건을 거래에 반영했습니다. 저축은 계획 납입 기록이며 자산 이체를 의미하지 않습니다.`);
+    else
+      setNotice("생성할 항목이 없거나 이미 모두 생성되었습니다.");
+    setBusy(false);
+  };
+  const openCreateMenu = () => setShowTypeDialog(true);
+  const chooseCreateType = (type) => {
+    setShowTypeDialog(false);
+    openCreate(type);
+  };
+  const generatedAmount = (type) => totals[type].confirmed;
+  const previewAmount = (type) => totals[type].preview;
+  return /* @__PURE__ */ jsxDEV("section", { className: "fixed-expense-card recurring-manager", "aria-labelledby": "fixed-expense-title", children: [
+    /* @__PURE__ */ jsxDEV("header", { className: "recurring-page-heading", children: [
+      /* @__PURE__ */ jsxDEV("div", { className: "recurring-page-title", children: [
+        /* @__PURE__ */ jsxDEV("p", { className: "eyebrow", children: "RECURRING PLANS" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 169,
+          columnNumber: 51
+        }, this),
+        /* @__PURE__ */ jsxDEV("h2", { id: "fixed-expense-title", children: "정기 거래 관리" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 169,
+          columnNumber: 93
+        }, this),
+        /* @__PURE__ */ jsxDEV("p", { children: "정기적으로 반복되는 수입·지출·저축 계획을 한곳에서 관리합니다." }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 169,
+          columnNumber: 135
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 169,
+        columnNumber: 13
+      }, this),
+      /* @__PURE__ */ jsxDEV("button", { className: "primary-button recurring-main-add", type: "button", onClick: openCreateMenu, children: "정기 항목 추가" }, void 0, false, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 170,
+        columnNumber: 13
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 168,
+      columnNumber: 9
+    }, this),
+    /* @__PURE__ */ jsxDEV("p", { className: "recurring-notice", children: [
+      /* @__PURE__ */ jsxDEV("span", { "aria-hidden": "true", children: "i" }, void 0, false, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 172,
+        columnNumber: 41
+      }, this),
+      " 저장만으로 거래가 생성되지 않습니다. 생성은 확인 후 진행됩니다."
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 172,
+      columnNumber: 9
+    }, this),
+    error && /* @__PURE__ */ jsxDEV("p", { className: "fixed-expense-message error", role: "alert", children: error }, void 0, false, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 173,
+      columnNumber: 19
+    }, this),
+    notice && /* @__PURE__ */ jsxDEV("p", { className: "fixed-expense-message", role: "status", children: notice }, void 0, false, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 173,
+      columnNumber: 98
+    }, this),
+    /* @__PURE__ */ jsxDEV("div", { className: "recurring-summary-grid", "aria-label": `${monthLabel(month)} 정기 예정액`, children: [
+      [["income", "예상 수입", "income"], ["expense", "예상 고정 지출", "expense"], ["saving", "예상 저축 납입", "saving"]].map(([type, label, tone]) => /* @__PURE__ */ jsxDEV("article", { className: `recurring-summary-card ${tone}`, children: [
+        /* @__PURE__ */ jsxDEV("small", { children: label }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 175,
+          columnNumber: 221
+        }, this),
+        /* @__PURE__ */ jsxDEV("strong", { children: [
+          currency(totals[type].expected),
+          /* @__PURE__ */ jsxDEV("i", { children: "원" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 175,
+            columnNumber: 284
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 175,
+          columnNumber: 243
+        }, this),
+        /* @__PURE__ */ jsxDEV("div", { className: "recurring-summary-breakdown", children: [
+          /* @__PURE__ */ jsxDEV("span", { children: [
+            /* @__PURE__ */ jsxDEV("b", { children: "생성 완료" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 175,
+              columnNumber: 352
+            }, this),
+            /* @__PURE__ */ jsxDEV("strong", { children: [
+              currency(generatedAmount(type)),
+              /* @__PURE__ */ jsxDEV("i", { children: "원" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 175,
+                columnNumber: 405
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 175,
+              columnNumber: 364
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 175,
+            columnNumber: 346
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: [
+            /* @__PURE__ */ jsxDEV("b", { children: "미리보기" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 175,
+              columnNumber: 435
+            }, this),
+            /* @__PURE__ */ jsxDEV("strong", { children: [
+              currency(previewAmount(type)),
+              /* @__PURE__ */ jsxDEV("i", { children: "원" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 175,
+                columnNumber: 485
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 175,
+              columnNumber: 446
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 175,
+            columnNumber: 429
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 175,
+          columnNumber: 301
+        }, this)
+      ] }, type, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 175,
+        columnNumber: 156
+      }, this)),
+      /* @__PURE__ */ jsxDEV("article", { className: "recurring-summary-card next", children: [
+        /* @__PURE__ */ jsxDEV("small", { children: "선택 월 미리보기의 가장 가까운 일정" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 176,
+          columnNumber: 62
+        }, this),
+        /* @__PURE__ */ jsxDEV("strong", { children: nextOccurrence ? nextOccurrence.item.name : "예정 없음" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 176,
+          columnNumber: 97
+        }, this),
+        /* @__PURE__ */ jsxDEV("div", { className: "recurring-next-meta", children: [
+          /* @__PURE__ */ jsxDEV("span", { children: nextOccurrence ? typeName(nextOccurrence.item.type || "expense") : "활성 일정 없음" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 176,
+            columnNumber: 204
+          }, this),
+          nextOccurrence ? /* @__PURE__ */ jsxDEV("time", { dateTime: nextOccurrence.date, children: nextOccurrence.date }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 176,
+            columnNumber: 314
+          }, this) : /* @__PURE__ */ jsxDEV("span", { children: "거래 생성 여부는 반복 항목 목록에서 확인" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 176,
+            columnNumber: 382
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 176,
+          columnNumber: 167
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 176,
+        columnNumber: 13
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 174,
+      columnNumber: 9
+    }, this),
+    /* @__PURE__ */ jsxDEV("div", { className: "recurring-list-section", children: [
+      /* @__PURE__ */ jsxDEV("div", { className: "recurring-list-heading", children: [
+        /* @__PURE__ */ jsxDEV("div", { children: [
+          /* @__PURE__ */ jsxDEV("h3", { children: "등록 항목" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 179,
+            columnNumber: 58
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: [
+            visibleItems.length,
+            "건"
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 179,
+            columnNumber: 72
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 179,
+          columnNumber: 53
+        }, this),
+        /* @__PURE__ */ jsxDEV("div", { className: "recurring-tabs", role: "group", "aria-label": "정기 항목 유형 필터", children: [["all", "전체"], ["expense", "고정 지출"], ["income", "고정 수입"], ["saving", "저축·적금"]].map(([value, label]) => /* @__PURE__ */ jsxDEV("button", { type: "button", className: filterType === value ? "active" : "", "aria-pressed": filterType === value, onClick: () => setFilterType(value), children: label }, value, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 179,
+          columnNumber: 299
+        }, this)) }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 179,
+          columnNumber: 113
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 179,
+        columnNumber: 13
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-list", "aria-label": "정기 항목 목록", children: visibleItems.length ? visibleItems.map((item) => {
+        const nextDate = getNextRecurringDate(item, today);
+        const nextStatus = nextDate ? fixedExpenseRepository.generationStatus(nextDate.slice(0, 7), item.id, nextDate) : null;
+        const overdue = occurrences.find((row) => row.item.id === item.id && row.date < today && row.status !== "completed");
+        return /* @__PURE__ */ jsxDEV("article", { className: `fixed-expense-row ${!item.active ? "inactive" : ""}`, children: [
+          /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-info", children: [
+            /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-name", children: [
+              /* @__PURE__ */ jsxDEV("strong", { children: item.name }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 576
+              }, this),
+              /* @__PURE__ */ jsxDEV("span", { className: `fixed-expense-pill ${item.active ? "active" : ""}`, children: item.active ? "활성" : "비활성" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 604
+              }, this),
+              /* @__PURE__ */ jsxDEV("span", { className: "recurring-type-pill", children: typeName(item.type || "expense") }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 709
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 540
+            }, this),
+            /* @__PURE__ */ jsxDEV("p", { children: [
+              recurrenceName(item.recurrence || "monthly"),
+              " · 시작 ",
+              item.start_date || `${month}-01`,
+              " · ",
+              item.recurrence === "weekly" ? ["월", "화", "수", "목", "금", "토", "일"][(item.due_day - 1) % 7] + "요일" : `${item.recurrence === "yearly" ? `${item.due_month || dateMonth(item.start_date || `${month}-01`)}월 ` : ""}${item.due_day}일`,
+              " · ",
+              item.category,
+              " · ",
+              item.payment_method,
+              item.memo ? ` · ${item.memo}` : ""
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 794
+            }, this),
+            /* @__PURE__ */ jsxDEV("b", { children: [
+              currency(item.amount),
+              "원 / ",
+              recurrenceName(item.recurrence || "monthly")
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 1195
+            }, this),
+            /* @__PURE__ */ jsxDEV("div", { className: "recurring-item-next", children: [
+              /* @__PURE__ */ jsxDEV("span", { children: [
+                "다음 예정일 ",
+                /* @__PURE__ */ jsxDEV("strong", { children: nextDate || "예정 없음" }, void 0, false, {
+                  fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                  lineNumber: 180,
+                  columnNumber: 1325
+                }, this)
+              ] }, void 0, true, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 1312
+              }, this),
+              /* @__PURE__ */ jsxDEV("span", { className: nextStatus?.status === "completed" ? "generated" : "", children: !item.active ? "비활성" : nextDate ? nextStatus?.status === "completed" ? "생성 완료" : nextStatus?.status === "pending" ? "생성 확인 대기" : "미생성" : "예정 없음" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 1370
+              }, this),
+              overdue && /* @__PURE__ */ jsxDEV("span", { className: "overdue-status", children: [
+                "지난 일정 미생성 · ",
+                overdue.date
+              ] }, void 0, true, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 1607
+              }, this),
+              /* @__PURE__ */ jsxDEV("small", { children: "반복 계획 기준 · 실제 거래는 월별 미리보기에서 확인" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 180,
+                columnNumber: 1674
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 1275
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 180,
+            columnNumber: 504
+          }, this),
+          /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-actions", children: [
+            /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => openEdit(item), children: "수정" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 1770
+            }, this),
+            /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => toggleActive(item), children: item.active ? "비활성화" : "활성화" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 1834
+            }, this),
+            /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => deleteItem(item), children: "삭제" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 180,
+              columnNumber: 1930
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 180,
+            columnNumber: 1731
+          }, this)
+        ] }, item.id, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 180,
+          columnNumber: 415
+        }, this);
+      }) : /* @__PURE__ */ jsxDEV("div", { className: "recurring-empty", children: [
+        /* @__PURE__ */ jsxDEV("span", { className: "recurring-empty-mark", "aria-hidden": "true", children: "↻" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 180,
+          columnNumber: 2051
+        }, this),
+        /* @__PURE__ */ jsxDEV("h4", { children: items.length ? "이 유형에 등록된 항목이 없습니다" : "등록된 정기 항목이 없습니다" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 180,
+          columnNumber: 2117
+        }, this),
+        /* @__PURE__ */ jsxDEV("p", { children: items.length ? "다른 유형을 선택하거나 이 유형의 정기 항목을 추가해 보세요." : "고정 수입, 월세·구독료 같은 지출, 저축·적금 납입 계획을 등록할 수 있습니다." }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 180,
+          columnNumber: 2183
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 180,
+        columnNumber: 2018
+      }, this) }, void 0, false, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 180,
+        columnNumber: 13
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 178,
+      columnNumber: 9
+    }, this),
+    form && /* @__PURE__ */ jsxDEV("form", { className: "fixed-expense-form recurring-form", onSubmit: saveItem, children: [
+      /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-form-heading", children: [
+        /* @__PURE__ */ jsxDEV("h3", { children: editingId ? "정기 항목 수정" : "정기 항목 추가" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 134
+        }, this),
+        /* @__PURE__ */ jsxDEV("button", { type: "button", className: "text-button", onClick: () => setForm(null), children: "닫기" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 180
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 182,
+        columnNumber: 90
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-fields", children: [
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "이름",
+          /* @__PURE__ */ jsxDEV("input", { required: true, maxLength: 60, value: form.name, onChange: (event) => setForm({ ...form, name: event.target.value }), placeholder: "예: 급여, 월세, 적금" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 320
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 311
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "유형",
+          /* @__PURE__ */ jsxDEV("select", { value: form.type, onChange: (event) => {
+            const type = event.target.value;
+            setForm({ ...form, type, category: categories.find((option) => option.kind === (type === "income" ? "income" : "expense"))?.name || (type === "saving" ? "저축" : type === "income" ? "급여" : "주거·공과금") });
+          }, children: [
+            /* @__PURE__ */ jsxDEV("option", { value: "expense", children: "고정 지출" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 785
+            }, this),
+            /* @__PURE__ */ jsxDEV("option", { value: "income", children: "고정 수입" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 823
+            }, this),
+            /* @__PURE__ */ jsxDEV("option", { value: "saving", children: "저축·적금 계획" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 860
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 485
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 476
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "금액",
+          /* @__PURE__ */ jsxDEV("input", { required: true, type: "number", min: "1", step: "1", inputMode: "numeric", value: form.amount || "", onChange: (event) => setForm({ ...form, amount: Number(event.target.value) }), placeholder: "0" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 926
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 917
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "발생 주기",
+          /* @__PURE__ */ jsxDEV("select", { value: form.recurrence, onChange: (event) => setForm({ ...form, recurrence: event.target.value }), children: [
+            /* @__PURE__ */ jsxDEV("option", { value: "weekly", children: "매주" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 1257
+            }, this),
+            /* @__PURE__ */ jsxDEV("option", { value: "monthly", children: "매월" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 1291
+            }, this),
+            /* @__PURE__ */ jsxDEV("option", { value: "yearly", children: "매년" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 1326
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 1136
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 1124
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "시작일",
+          /* @__PURE__ */ jsxDEV("input", { required: true, type: "date", value: form.start_date, onChange: (event) => setForm({ ...form, start_date: event.target.value }) }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 1387
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 1377
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          form.recurrence === "weekly" ? "요일 (시작일 기준)" : "예정일",
+          /* @__PURE__ */ jsxDEV("select", { value: form.due_day, onChange: (event) => setForm({ ...form, due_day: Number(event.target.value) }), children: (form.recurrence === "weekly" ? [1, 2, 3, 4, 5, 6, 7] : Array.from({ length: 31 }, (_, index) => index + 1)).map((day) => /* @__PURE__ */ jsxDEV("option", { value: day, children: form.recurrence === "weekly" ? ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"][day - 1] : `${day}일` }, day, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 1817
+          }, this)) }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 1585
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 1524
+        }, this),
+        form.recurrence === "yearly" && /* @__PURE__ */ jsxDEV("label", { children: [
+          "매년 예정 월",
+          /* @__PURE__ */ jsxDEV("select", { value: form.due_month, onChange: (event) => setForm({ ...form, due_month: Number(event.target.value) }), children: Array.from({ length: 12 }, (_, index) => index + 1).map((value) => /* @__PURE__ */ jsxDEV("option", { value, children: [
+            value,
+            "월"
+          ] }, value, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 2206
+          }, this)) }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 2025
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 2011
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "항목",
+          /* @__PURE__ */ jsxDEV("select", { value: form.category, onChange: (event) => setForm({ ...form, category: event.target.value }), children: [
+            (form.type === "income" ? categories.filter((item) => item.kind === "income") : categories.filter((item) => item.kind === "expense")).map((item, index) => /* @__PURE__ */ jsxDEV("option", { value: item.name, children: item.name }, `${item.name}-${index}`, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 2545
+            }, this)),
+            form.type === "saving" && /* @__PURE__ */ jsxDEV("option", { value: "저축", children: "저축" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 182,
+              columnNumber: 2650
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 2286
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 2277
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { children: [
+          "결제·입금 수단",
+          /* @__PURE__ */ jsxDEV("input", { required: true, maxLength: 40, value: form.payment_method, onChange: (event) => setForm({ ...form, payment_method: event.target.value }), placeholder: "계좌이체" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 2713
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 2698
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { className: "recurring-active-field", children: [
+          /* @__PURE__ */ jsxDEV("input", { type: "checkbox", checked: form.active, onChange: (event) => setForm({ ...form, active: event.target.checked }) }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 2922
+          }, this),
+          " 활성"
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 2880
+        }, this),
+        /* @__PURE__ */ jsxDEV("label", { className: "recurring-memo-field", children: [
+          "메모",
+          /* @__PURE__ */ jsxDEV("input", { maxLength: 200, value: form.memo, onChange: (event) => setForm({ ...form, memo: event.target.value }), placeholder: "선택 입력" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 182,
+            columnNumber: 3095
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 3053
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 182,
+        columnNumber: 273
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "fixed-expense-form-actions", children: [
+        /* @__PURE__ */ jsxDEV("button", { className: "primary-button", type: "submit", children: editingId ? "수정 저장" : "항목 저장" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 3285
+        }, this),
+        /* @__PURE__ */ jsxDEV("button", { type: "button", className: "budget-delete", onClick: () => setForm(null), children: "취소" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 182,
+          columnNumber: 3374
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 182,
+        columnNumber: 3241
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 182,
+      columnNumber: 18
+    }, this),
+    /* @__PURE__ */ jsxDEV("section", { className: "fixed-expense-preview recurring-preview", "aria-labelledby": "recurring-preview-title", children: [
+      /* @__PURE__ */ jsxDEV("header", { className: "recurring-preview-heading", children: [
+        /* @__PURE__ */ jsxDEV("div", { children: [
+          /* @__PURE__ */ jsxDEV("p", { className: "eyebrow", children: "MONTHLY OCCURRENCES" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 163
+          }, this),
+          /* @__PURE__ */ jsxDEV("h3", { id: "recurring-preview-title", children: [
+            monthLabel(month),
+            " 반복 일정 미리보기"
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 209
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 158
+        }, this),
+        /* @__PURE__ */ jsxDEV("div", { className: "recurring-preview-stats", children: [
+          /* @__PURE__ */ jsxDEV("span", { children: [
+            /* @__PURE__ */ jsxDEV("small", { children: "미생성" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 330
+            }, this),
+            /* @__PURE__ */ jsxDEV("strong", { children: [
+              pendingOccurrences.length,
+              /* @__PURE__ */ jsxDEV("i", { children: "건" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 183,
+                columnNumber: 383
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 348
+            }, this),
+            /* @__PURE__ */ jsxDEV("b", { children: [
+              currency(pendingOccurrences.reduce((sum, row) => sum + BigInt(row.item.amount), 0n)),
+              "원"
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 400
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 324
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: [
+            /* @__PURE__ */ jsxDEV("small", { children: "생성 완료" }, void 0, false, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 507
+            }, this),
+            /* @__PURE__ */ jsxDEV("strong", { children: [
+              completedOccurrences.length,
+              /* @__PURE__ */ jsxDEV("i", { children: "건" }, void 0, false, {
+                fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+                lineNumber: 183,
+                columnNumber: 564
+              }, this)
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 527
+            }, this),
+            /* @__PURE__ */ jsxDEV("b", { children: [
+              currency(completedOccurrences.reduce((sum, row) => sum + BigInt(row.item.amount), 0n)),
+              "원"
+            ] }, void 0, true, {
+              fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+              lineNumber: 183,
+              columnNumber: 581
+            }, this)
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 501
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 283
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 183,
+        columnNumber: 112
+      }, this),
+      occurrences.length ? /* @__PURE__ */ jsxDEV("div", { className: "fixed-preview-list", children: occurrences.map((row) => /* @__PURE__ */ jsxDEV("div", { className: `fixed-preview-row recurring-preview-row ${row.status === "completed" ? "is-generated" : ""}`, children: [
+        /* @__PURE__ */ jsxDEV("span", { children: [
+          row.item.name,
+          /* @__PURE__ */ jsxDEV("small", { children: [
+            typeName(row.item.type || "expense"),
+            " · ",
+            row.status === "completed" ? "거래 생성 완료" : row.status === "pending" ? "저장 확인 필요" : "미리보기만"
+          ] }, void 0, true, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 950
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 929
+        }, this),
+        /* @__PURE__ */ jsxDEV("time", { dateTime: row.date, children: row.date }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1104
+        }, this),
+        /* @__PURE__ */ jsxDEV("b", { className: (row.item.type || "expense") === "income" ? "income-text" : "expense-text", children: [
+          row.item.type === "saving" ? "저축 " : row.item.type === "income" ? "+" : "−",
+          currency(row.item.amount),
+          "원"
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1147
+        }, this)
+      ] }, `${row.item.id}-${row.date}`, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 183,
+        columnNumber: 783
+      }, this)) }, void 0, false, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 183,
+        columnNumber: 721
+      }, this) : /* @__PURE__ */ jsxDEV("div", { className: "recurring-preview-empty", children: [
+        /* @__PURE__ */ jsxDEV("p", { children: items.some((item) => item.active) ? `${monthLabel(month)}에 예정된 일정이 없습니다.` : "표시할 반복 일정이 없습니다." }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1404
+        }, this),
+        /* @__PURE__ */ jsxDEV("span", { children: "정기 항목을 등록하면 이곳에서 예정일, 유형, 금액과 생성 상태를 확인할 수 있습니다." }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1507
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 183,
+        columnNumber: 1363
+      }, this),
+      /* @__PURE__ */ jsxDEV("footer", { className: "fixed-expense-create-footer", children: [
+        /* @__PURE__ */ jsxDEV("div", { className: "recurring-generation-note", children: [
+          /* @__PURE__ */ jsxDEV("span", { children: "미리보기는 거래 합계에 포함되지 않습니다." }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 1666
+          }, this),
+          pendingOccurrences.length === 0 && /* @__PURE__ */ jsxDEV("small", { children: "생성할 미리보기 항목이 없습니다." }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 183,
+            columnNumber: 1738
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1623
+        }, this),
+        /* @__PURE__ */ jsxDEV("button", { className: "primary-button", type: "button", disabled: busy || pendingOccurrences.length === 0, onClick: () => void generate(), children: busy ? "생성 중…" : "확인 후 미리보기 항목 생성" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 183,
+          columnNumber: 1778
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 183,
+        columnNumber: 1575
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 183,
+      columnNumber: 9
+    }, this),
+    showTypeDialog && /* @__PURE__ */ jsxDEV("div", { className: "recurring-type-backdrop", onMouseDown: (event) => {
+      if (event.target === event.currentTarget) setShowTypeDialog(false);
+    }, children: /* @__PURE__ */ jsxDEV("section", { className: "recurring-type-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "recurring-type-title", children: [
+      /* @__PURE__ */ jsxDEV("div", { children: [
+        /* @__PURE__ */ jsxDEV("p", { className: "eyebrow", children: "NEW RECURRING ITEM" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 283
+        }, this),
+        /* @__PURE__ */ jsxDEV("h3", { id: "recurring-type-title", children: "등록할 유형을 선택하세요" }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 328
+        }, this),
+        /* @__PURE__ */ jsxDEV("p", { children: "선택한 유형에 맞는 정기 항목 입력 양식을 엽니다." }, void 0, false, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 376
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 184,
+        columnNumber: 278
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "recurring-type-options", children: [
+        /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => chooseCreateType("expense"), children: [
+          /* @__PURE__ */ jsxDEV("strong", { children: "고정 지출" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 523
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: "월세, 공과금, 구독료" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 545
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 457
+        }, this),
+        /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => chooseCreateType("income"), children: [
+          /* @__PURE__ */ jsxDEV("strong", { children: "고정 수입" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 644
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: "급여, 정기 수입" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 666
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 579
+        }, this),
+        /* @__PURE__ */ jsxDEV("button", { type: "button", onClick: () => chooseCreateType("saving"), children: [
+          /* @__PURE__ */ jsxDEV("strong", { children: "저축·적금" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 762
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { children: "반복 저축 납입 계획" }, void 0, false, {
+            fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+            lineNumber: 184,
+            columnNumber: 784
+          }, this)
+        ] }, void 0, true, {
+          fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+          lineNumber: 184,
+          columnNumber: 697
+        }, this)
+      ] }, void 0, true, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 184,
+        columnNumber: 417
+      }, this),
+      /* @__PURE__ */ jsxDEV("button", { type: "button", className: "text-button", onClick: () => setShowTypeDialog(false), children: "취소" }, void 0, false, {
+        fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+        lineNumber: 184,
+        columnNumber: 823
+      }, this)
+    ] }, void 0, true, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 184,
+      columnNumber: 164
+    }, this) }, void 0, false, {
+      fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+      lineNumber: 184,
+      columnNumber: 28
+    }, this)
+  ] }, void 0, true, {
+    fileName: "C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx",
+    lineNumber: 167,
+    columnNumber: 10
+  }, this);
+}
+_s(FixedExpenseManager, "cv1FidjeOEVbFl45FJiIIY5J8zM=");
+_c = FixedExpenseManager;
+var _c;
+$RefreshReg$(_c, "FixedExpenseManager");
+if (import.meta.hot && !inWebWorker) {
+  window.$RefreshReg$ = prevRefreshReg;
+  window.$RefreshSig$ = prevRefreshSig;
+}
+if (import.meta.hot && !inWebWorker) {
+  RefreshRuntime.__hmr_import(import.meta.url).then((currentExports) => {
+    RefreshRuntime.registerExportsForReactRefresh("C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("C:/Users/D1056/Desktop/dalgeul-ledger/src/FixedExpenseManager.tsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+
+//# sourceMappingURL=data:application/json;base64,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aXRvcnkiLCJnZXROZXh0UmVjdXJyaW5nRGF0ZSIsImdldFJlY3VycmluZ0RhdGVzIiwidHJhbnNhY3Rpb25SZXBvc2l0b3J5IiwiY3VycmVuY3kiLCJhbW91bnQiLCJJbnRsIiwiTnVtYmVyRm9ybWF0IiwiZm9ybWF0IiwibW9udGhMYWJlbCIsIm1vbnRoIiwieWVhciIsIm51bWJlciIsInNwbGl0IiwibWFwIiwiTnVtYmVyIiwidHlwZU5hbWUiLCJ0eXBlIiwicmVjdXJyZW5jZU5hbWUiLCJyZWN1cnJlbmNlIiwiZGF0ZU1vbnRoIiwiZGF0ZSIsInNsaWNlIiwidG9kYXlLZXkiLCJub3ciLCJEYXRlIiwiZ2V0RnVsbFllYXIiLCJTdHJpbmciLCJnZXRNb250aCIsInBhZFN0YXJ0IiwiZ2V0RGF0ZSIsImVtcHR5SW5wdXQiLCJjYXRlZ29yaWVzIiwibmFtZSIsImNhdGVnb3J5IiwiZmluZCIsIml0ZW0iLCJraW5kIiwicGF5bWVudF9tZXRob2QiLCJkdWVfZGF5IiwibWVtbyIsImFjdGl2ZSIsInN0YXJ0X2RhdGUiLCJkdWVfbW9udGgiLCJsZWdhY3lLaW5kIiwiRml4ZWRFeHBlbnNlTWFuYWdlciIsIm9uVHJhbnNhY3Rpb25zQ3JlYXRlZCIsIl9zIiwiaXRlbXMiLCJzZXRJdGVtcyIsIm9jY3VycmVuY2VzIiwic2V0T2NjdXJyZW5jZXMiLCJmb3JtIiwic2V0Rm9ybSIsImVkaXRpbmdJZCIsInNldEVkaXRpbmdJZCIsImZpbHRlclR5cGUiLCJzZXRGaWx0ZXJUeXBlIiwiZXJyb3IiLCJzZXRFcnJvciIsIm5vdGljZSIsInNldE5vdGljZSIsImJ1c3kiLCJzZXRCdXN5Iiwic2hvd1R5cGVEaWFsb2ciLCJzZXRTaG93VHlwZURpYWxvZyIsInJlZnJlc2giLCJuZXh0IiwibGlzdCIsInJvd3MiLCJmaWx0ZXIiLCJmb3JFYWNoIiwic3RhdHVzIiwiZ2VuZXJhdGlvblN0YXR1cyIsImlkIiwicHVzaCIsInRyYW5zYWN0aW9uSWQiLCJ0cmFuc2FjdGlvbl9pZCIsInNvcnQiLCJsZWZ0IiwicmlnaHQiLCJsb2NhbGVDb21wYXJlIiwibG9hZEVycm9yIiwiRXJyb3IiLCJtZXNzYWdlIiwidmlzaWJsZUl0ZW1zIiwicGVuZGluZ09jY3VycmVuY2VzIiwicm93IiwiY29tcGxldGVkT2NjdXJyZW5jZXMiLCJ0b3RhbHMiLCJyZWR1Y2UiLCJyZXN1bHQiLCJ0YXJnZXQiLCJleHBlY3RlZCIsIkJpZ0ludCIsImNvbmZpcm1lZCIsInByZXZpZXciLCJpbmNvbWUiLCJleHBlbnNlIiwic2F2aW5nIiwibmV4dE9jY3VycmVuY2UiLCJ0b2RheSIsIm9wZW5DcmVhdGUiLCJvcGVuRWRpdCIsInNhdmVJdGVtIiwiZXZlbnQiLCJwcmV2ZW50RGVmYXVsdCIsInN0YXJ0RGF0ZSIsImRhdGEiLCJ0cmltIiwiaXNTYWZlSW50ZWdlciIsInBhcnNlZFN0YXJ0RGF0ZSIsInRlc3QiLCJpc05hTiIsImdldFRpbWUiLCJ0b0lTT1N0cmluZyIsImlzSW50ZWdlciIsInVwZGF0ZSIsImNyZWF0ZSIsInNhdmVFcnJvciIsInRvZ2dsZUFjdGl2ZSIsImNyZWF0ZWRfYXQiLCJfY3JlYXRlZEF0IiwidXBkYXRlZF9hdCIsIl91cGRhdGVkQXQiLCJyZXN0IiwidG9nZ2xlRXJyb3IiLCJkZWxldGVJdGVtIiwid2luZG93IiwiY29uZmlybSIsImRlbGV0ZSIsImRlbGV0ZUVycm9yIiwiZ2VuZXJhdGUiLCJsZW5ndGgiLCJkZXNjcmlwdGlvbiIsImpvaW4iLCJzdW0iLCJjcmVhdGVkIiwiZmFpbHVyZXMiLCJzbmFwc2hvdCIsIkJvb2xlYW4iLCJyZXNlcnZhdGlvbiIsInJlc2VydmVHZW5lcmF0aW9uIiwicmVjb3JkIiwiaWRlbXBvdGVuY3lJZCIsInNvbWUiLCJleGlzdGluZyIsIm1hcmtHZW5lcmF0ZWQiLCJnZW5lcmF0aW9uRXJyb3IiLCJzYXZlZCIsImZyb21EYXRlIiwidG9EYXRlIiwicmVmcmVzaEVycm9yIiwib3BlbkNyZWF0ZU1lbnUiLCJjaG9vc2VDcmVhdGVUeXBlIiwiZ2VuZXJhdGVkQW1vdW50IiwicHJldmlld0Ftb3VudCIsImxhYmVsIiwidG9uZSIsInZhbHVlIiwibmV4dERhdGUiLCJuZXh0U3RhdHVzIiwib3ZlcmR1ZSIsIm9wdGlvbiIsIkFycmF5IiwiZnJvbSIsIl8iLCJpbmRleCIsImRheSIsImNoZWNrZWQiLCJjdXJyZW50VGFyZ2V0IiwiX2MiXSwiaWdub3JlTGlzdCI6W10sInNvdXJjZXMiOlsiRml4ZWRFeHBlbnNlTWFuYWdlci50c3giXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHsgRm9ybUV2ZW50LCB1c2VFZmZlY3QsIHVzZU1lbW8sIHVzZVN0YXRlIH0gZnJvbSAncmVhY3QnO1xyXG5pbXBvcnQgeyBmaXhlZEV4cGVuc2VSZXBvc2l0b3J5IH0gZnJvbSAnLi9maXhlZEV4cGVuc2VSZXBvc2l0b3J5JztcclxuaW1wb3J0IHsgZ2V0TmV4dFJlY3VycmluZ0RhdGUsIGdldFJlY3VycmluZ0RhdGVzIH0gZnJvbSAnLi9maXhlZEV4cGVuc2VVdGlscyc7XHJcbmltcG9ydCB0eXBlIHsgRml4ZWRFeHBlbnNlLCBGaXhlZEV4cGVuc2VJbnB1dCwgRml4ZWRFeHBlbnNlVHJhbnNhY3Rpb25TbmFwc2hvdCwgUmVjdXJyZW5jZSwgUmVjdXJyaW5nVHlwZSB9IGZyb20gJy4vZml4ZWRFeHBlbnNlUmVwb3NpdG9yeSc7XHJcbmltcG9ydCB7IHRyYW5zYWN0aW9uUmVwb3NpdG9yeSB9IGZyb20gJy4vdHJhbnNhY3Rpb25SZXBvc2l0b3J5JztcclxuaW1wb3J0IHR5cGUgeyBUcmFuc2FjdGlvblJlY29yZCB9IGZyb20gJy4vdHJhbnNhY3Rpb25SZXBvc2l0b3J5JztcclxuXHJcbnR5cGUgQ2F0ZWdvcnlPcHRpb24gPSB7IG5hbWU6IHN0cmluZzsga2luZDogJ2luY29tZScgfCAnZXhwZW5zZScgfTtcclxudHlwZSBQcm9wcyA9IHsgbW9udGg6IHN0cmluZzsgY2F0ZWdvcmllczogQ2F0ZWdvcnlPcHRpb25bXTsgb25UcmFuc2FjdGlvbnNDcmVhdGVkOiAocmVjb3JkczogVHJhbnNhY3Rpb25SZWNvcmRbXSkgPT4gdm9pZCB9O1xyXG50eXBlIFByZXZpZXdPY2N1cnJlbmNlID0geyBpdGVtOiBGaXhlZEV4cGVuc2U7IGRhdGU6IHN0cmluZzsgc3RhdHVzOiAncGVuZGluZycgfCAnY29tcGxldGVkJyB8ICdwcmV2aWV3JzsgdHJhbnNhY3Rpb25JZD86IHN0cmluZyB9O1xyXG5cclxuY29uc3QgY3VycmVuY3kgPSAoYW1vdW50OiBudW1iZXIgfCBiaWdpbnQpID0+IG5ldyBJbnRsLk51bWJlckZvcm1hdCgna28tS1InKS5mb3JtYXQoYW1vdW50KTtcclxuY29uc3QgbW9udGhMYWJlbCA9IChtb250aDogc3RyaW5nKSA9PiB7IGNvbnN0IFt5ZWFyLCBudW1iZXJdID0gbW9udGguc3BsaXQoJy0nKS5tYXAoTnVtYmVyKTsgcmV0dXJuIGAke3llYXJ964WEICR7bnVtYmVyfeyblGA7IH07XHJcbmNvbnN0IHR5cGVOYW1lID0gKHR5cGU6IFJlY3VycmluZ1R5cGUpID0+IHR5cGUgPT09ICdpbmNvbWUnID8gJ+qzoOyglSDsiJjsnoUnIDogdHlwZSA9PT0gJ3NhdmluZycgPyAn7KCA7LaVIOqzhO2ajScgOiAn6rOg7KCVIOyngOy2nCc7XHJcbmNvbnN0IHJlY3VycmVuY2VOYW1lID0gKHJlY3VycmVuY2U6IFJlY3VycmVuY2UpID0+IHJlY3VycmVuY2UgPT09ICd3ZWVrbHknID8gJ+unpOyjvCcgOiByZWN1cnJlbmNlID09PSAneWVhcmx5JyA/ICfrp6TrhYQnIDogJ+unpOyblCc7XHJcbmNvbnN0IGRhdGVNb250aCA9IChkYXRlOiBzdHJpbmcpID0+IE51bWJlcihkYXRlLnNsaWNlKDUsIDcpKTtcclxuY29uc3QgdG9kYXlLZXkgPSAoKSA9PiB7IGNvbnN0IG5vdyA9IG5ldyBEYXRlKCk7IHJldHVybiBgJHtub3cuZ2V0RnVsbFllYXIoKX0tJHtTdHJpbmcobm93LmdldE1vbnRoKCkgKyAxKS5wYWRTdGFydCgyLCAnMCcpfS0ke1N0cmluZyhub3cuZ2V0RGF0ZSgpKS5wYWRTdGFydCgyLCAnMCcpfWA7IH07XHJcbmNvbnN0IGVtcHR5SW5wdXQgPSAoY2F0ZWdvcmllczogQ2F0ZWdvcnlPcHRpb25bXSwgdHlwZTogUmVjdXJyaW5nVHlwZSA9ICdleHBlbnNlJyk6IEZpeGVkRXhwZW5zZUlucHV0ID0+ICh7XHJcbiAgICBuYW1lOiAnJywgYW1vdW50OiAwLCBjYXRlZ29yeTogY2F0ZWdvcmllcy5maW5kKChpdGVtKSA9PiBpdGVtLmtpbmQgPT09ICh0eXBlID09PSAnaW5jb21lJyA/ICdpbmNvbWUnIDogJ2V4cGVuc2UnKSk/Lm5hbWUgfHwgKHR5cGUgPT09ICdzYXZpbmcnID8gJ+yggOy2lScgOiB0eXBlID09PSAnaW5jb21lJyA/ICfquInsl6wnIDogJ+yjvOqxsMK36rO16rO86riIJyksXHJcbiAgICBwYXltZW50X21ldGhvZDogJ+qzhOyijOydtOyytCcsIGR1ZV9kYXk6IDEsIG1lbW86ICcnLCBhY3RpdmU6IHRydWUsIHR5cGUsIHJlY3VycmVuY2U6ICdtb250aGx5Jywgc3RhcnRfZGF0ZTogYCR7bmV3IERhdGUoKS5nZXRGdWxsWWVhcigpfS0ke1N0cmluZyhuZXcgRGF0ZSgpLmdldE1vbnRoKCkgKyAxKS5wYWRTdGFydCgyLCAnMCcpfS0wMWAsIGR1ZV9tb250aDogbmV3IERhdGUoKS5nZXRNb250aCgpICsgMSxcclxufSk7XHJcbmNvbnN0IGxlZ2FjeUtpbmQgPSAoaXRlbTogRml4ZWRFeHBlbnNlKTogJ2luY29tZScgfCAnZXhwZW5zZScgPT4gaXRlbS50eXBlID09PSAnaW5jb21lJyA/ICdpbmNvbWUnIDogJ2V4cGVuc2UnO1xyXG5cclxuZXhwb3J0IGRlZmF1bHQgZnVuY3Rpb24gRml4ZWRFeHBlbnNlTWFuYWdlcih7IG1vbnRoLCBjYXRlZ29yaWVzLCBvblRyYW5zYWN0aW9uc0NyZWF0ZWQgfTogUHJvcHMpIHtcclxuICAgIGNvbnN0IFtpdGVtcywgc2V0SXRlbXNdID0gdXNlU3RhdGU8Rml4ZWRFeHBlbnNlW10+KFtdKTtcclxuICAgIGNvbnN0IFtvY2N1cnJlbmNlcywgc2V0T2NjdXJyZW5jZXNdID0gdXNlU3RhdGU8UHJldmlld09jY3VycmVuY2VbXT4oW10pO1xyXG4gICAgY29uc3QgW2Zvcm0sIHNldEZvcm1dID0gdXNlU3RhdGU8Rml4ZWRFeHBlbnNlSW5wdXQgfCBudWxsPihudWxsKTtcclxuICAgIGNvbnN0IFtlZGl0aW5nSWQsIHNldEVkaXRpbmdJZF0gPSB1c2VTdGF0ZTxzdHJpbmcgfCBudWxsPihudWxsKTtcclxuICAgIGNvbnN0IFtmaWx0ZXJUeXBlLCBzZXRGaWx0ZXJUeXBlXSA9IHVzZVN0YXRlPCdhbGwnIHwgUmVjdXJyaW5nVHlwZT4oJ2FsbCcpO1xyXG4gICAgY29uc3QgW2Vycm9yLCBzZXRFcnJvcl0gPSB1c2VTdGF0ZSgnJyk7XHJcbiAgICBjb25zdCBbbm90aWNlLCBzZXROb3RpY2VdID0gdXNlU3RhdGUoJycpO1xyXG4gICAgY29uc3QgW2J1c3ksIHNldEJ1c3ldID0gdXNlU3RhdGUoZmFsc2UpO1xyXG4gICAgY29uc3QgW3Nob3dUeXBlRGlhbG9nLCBzZXRTaG93VHlwZURpYWxvZ10gPSB1c2VTdGF0ZShmYWxzZSk7XHJcblxyXG4gICAgY29uc3QgcmVmcmVzaCA9ICgpID0+IHtcclxuICAgICAgICBjb25zdCBuZXh0ID0gZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS5saXN0KCk7XHJcbiAgICAgICAgc2V0SXRlbXMobmV4dCk7XHJcbiAgICAgICAgY29uc3Qgcm93czogUHJldmlld09jY3VycmVuY2VbXSA9IFtdO1xyXG4gICAgICAgIG5leHQuZmlsdGVyKChpdGVtKSA9PiBpdGVtLmFjdGl2ZSkuZm9yRWFjaCgoaXRlbSkgPT4ge1xyXG4gICAgICAgICAgICBnZXRSZWN1cnJpbmdEYXRlcyhpdGVtLCBtb250aCkuZm9yRWFjaCgoZGF0ZSkgPT4ge1xyXG4gICAgICAgICAgICAgICAgY29uc3Qgc3RhdHVzID0gZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS5nZW5lcmF0aW9uU3RhdHVzKG1vbnRoLCBpdGVtLmlkLCBkYXRlKTtcclxuICAgICAgICAgICAgICAgIHJvd3MucHVzaCh7IGl0ZW0sIGRhdGUsIHN0YXR1czogc3RhdHVzPy5zdGF0dXMgfHwgJ3ByZXZpZXcnLCB0cmFuc2FjdGlvbklkOiBzdGF0dXM/LnRyYW5zYWN0aW9uX2lkIH0pO1xyXG4gICAgICAgICAgICB9KTtcclxuICAgICAgICB9KTtcclxuICAgICAgICByb3dzLnNvcnQoKGxlZnQsIHJpZ2h0KSA9PiBsZWZ0LmRhdGUubG9jYWxlQ29tcGFyZShyaWdodC5kYXRlKSB8fCBsZWZ0Lml0ZW0ubmFtZS5sb2NhbGVDb21wYXJlKHJpZ2h0Lml0ZW0ubmFtZSkpO1xyXG4gICAgICAgIHNldE9jY3VycmVuY2VzKHJvd3MpO1xyXG4gICAgfTtcclxuXHJcbiAgICB1c2VFZmZlY3QoKCkgPT4ge1xyXG4gICAgICAgIHRyeSB7IHJlZnJlc2goKTsgc2V0RXJyb3IoJycpOyB9IGNhdGNoIChsb2FkRXJyb3IpIHsgc2V0RXJyb3IobG9hZEVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyBsb2FkRXJyb3IubWVzc2FnZSA6ICfsoJXquLAg6rGw656YIOygleuztOulvCDrtojrn6zsmKTsp4Ag66q77ZaI7Iq164uI64ukLicpOyB9XHJcbiAgICB9LCBbbW9udGhdKTtcclxuXHJcbiAgICBjb25zdCB2aXNpYmxlSXRlbXMgPSB1c2VNZW1vKCgpID0+IGZpbHRlclR5cGUgPT09ICdhbGwnID8gaXRlbXMgOiBpdGVtcy5maWx0ZXIoKGl0ZW0pID0+IChpdGVtLnR5cGUgfHwgJ2V4cGVuc2UnKSA9PT0gZmlsdGVyVHlwZSksIFtpdGVtcywgZmlsdGVyVHlwZV0pO1xyXG4gICAgY29uc3QgcGVuZGluZ09jY3VycmVuY2VzID0gdXNlTWVtbygoKSA9PiBvY2N1cnJlbmNlcy5maWx0ZXIoKHJvdykgPT4gcm93LnN0YXR1cyAhPT0gJ2NvbXBsZXRlZCcpLCBbb2NjdXJyZW5jZXNdKTtcclxuICAgIGNvbnN0IGNvbXBsZXRlZE9jY3VycmVuY2VzID0gdXNlTWVtbygoKSA9PiBvY2N1cnJlbmNlcy5maWx0ZXIoKHJvdykgPT4gcm93LnN0YXR1cyA9PT0gJ2NvbXBsZXRlZCcpLCBbb2NjdXJyZW5jZXNdKTtcclxuICAgIGNvbnN0IHRvdGFscyA9IHVzZU1lbW8oKCkgPT4ge1xyXG4gICAgICAgIHJldHVybiBvY2N1cnJlbmNlcy5yZWR1Y2UoKHJlc3VsdCwgcm93KSA9PiB7XHJcbiAgICAgICAgICAgIGNvbnN0IHRhcmdldCA9IHJvdy5pdGVtLnR5cGUgPT09ICdpbmNvbWUnID8gJ2luY29tZScgOiByb3cuaXRlbS50eXBlID09PSAnc2F2aW5nJyA/ICdzYXZpbmcnIDogJ2V4cGVuc2UnO1xyXG4gICAgICAgICAgICByZXN1bHRbdGFyZ2V0XS5leHBlY3RlZCArPSBCaWdJbnQocm93Lml0ZW0uYW1vdW50KTtcclxuICAgICAgICAgICAgaWYgKHJvdy5zdGF0dXMgPT09ICdjb21wbGV0ZWQnKSByZXN1bHRbdGFyZ2V0XS5jb25maXJtZWQgKz0gQmlnSW50KHJvdy5pdGVtLmFtb3VudCk7XHJcbiAgICAgICAgICAgIGVsc2UgcmVzdWx0W3RhcmdldF0ucHJldmlldyArPSBCaWdJbnQocm93Lml0ZW0uYW1vdW50KTtcclxuICAgICAgICAgICAgcmV0dXJuIHJlc3VsdDtcclxuICAgICAgICB9LCB7XHJcbiAgICAgICAgICAgIGluY29tZTogeyBleHBlY3RlZDogMG4sIGNvbmZpcm1lZDogMG4sIHByZXZpZXc6IDBuIH0sXHJcbiAgICAgICAgICAgIGV4cGVuc2U6IHsgZXhwZWN0ZWQ6IDBuLCBjb25maXJtZWQ6IDBuLCBwcmV2aWV3OiAwbiB9LFxyXG4gICAgICAgICAgICBzYXZpbmc6IHsgZXhwZWN0ZWQ6IDBuLCBjb25maXJtZWQ6IDBuLCBwcmV2aWV3OiAwbiB9LFxyXG4gICAgICAgIH0pO1xyXG4gICAgfSwgW29jY3VycmVuY2VzXSk7XHJcbiAgICBjb25zdCBuZXh0T2NjdXJyZW5jZSA9IG9jY3VycmVuY2VzWzBdO1xyXG4gICAgY29uc3QgdG9kYXkgPSB0b2RheUtleSgpO1xyXG5cclxuICAgIGNvbnN0IG9wZW5DcmVhdGUgPSAodHlwZTogUmVjdXJyaW5nVHlwZSA9ICdleHBlbnNlJykgPT4geyBzZXRFZGl0aW5nSWQobnVsbCk7IHNldEZvcm0oZW1wdHlJbnB1dChjYXRlZ29yaWVzLCB0eXBlKSk7IHNldEVycm9yKCcnKTsgc2V0Tm90aWNlKCcnKTsgfTtcclxuICAgIGNvbnN0IG9wZW5FZGl0ID0gKGl0ZW06IEZpeGVkRXhwZW5zZSkgPT4ge1xyXG4gICAgICAgIHNldEVkaXRpbmdJZChpdGVtLmlkKTtcclxuICAgICAgICBzZXRGb3JtKHsgbmFtZTogaXRlbS5uYW1lLCBhbW91bnQ6IGl0ZW0uYW1vdW50LCBjYXRlZ29yeTogaXRlbS5jYXRlZ29yeSwgcGF5bWVudF9tZXRob2Q6IGl0ZW0ucGF5bWVudF9tZXRob2QsIGR1ZV9kYXk6IGl0ZW0uZHVlX2RheSwgbWVtbzogaXRlbS5tZW1vLCBhY3RpdmU6IGl0ZW0uYWN0aXZlLCB0eXBlOiBpdGVtLnR5cGUgfHwgJ2V4cGVuc2UnLCByZWN1cnJlbmNlOiBpdGVtLnJlY3VycmVuY2UgfHwgJ21vbnRobHknLCBzdGFydF9kYXRlOiBpdGVtLnN0YXJ0X2RhdGUgfHwgYCR7bW9udGh9LTAxYCwgZHVlX21vbnRoOiBpdGVtLmR1ZV9tb250aCB8fCBkYXRlTW9udGgoaXRlbS5zdGFydF9kYXRlIHx8IGAke21vbnRofS0wMWApIH0pO1xyXG4gICAgICAgIHNldEVycm9yKCcnKTtcclxuICAgIH07XHJcbiAgICBjb25zdCBzYXZlSXRlbSA9IChldmVudDogRm9ybUV2ZW50PEhUTUxGb3JtRWxlbWVudD4pID0+IHtcclxuICAgICAgICBldmVudC5wcmV2ZW50RGVmYXVsdCgpO1xyXG4gICAgICAgIGlmICghZm9ybSkgcmV0dXJuO1xyXG4gICAgICAgIGNvbnN0IHN0YXJ0RGF0ZSA9IGZvcm0uc3RhcnRfZGF0ZSB8fCBgJHttb250aH0tMDFgO1xyXG4gICAgICAgIGNvbnN0IGRhdGE6IEZpeGVkRXhwZW5zZUlucHV0ID0geyAuLi5mb3JtLCBzdGFydF9kYXRlOiBzdGFydERhdGUsIGR1ZV9tb250aDogZm9ybS5kdWVfbW9udGggfHwgZGF0ZU1vbnRoKHN0YXJ0RGF0ZSksIHR5cGU6IGZvcm0udHlwZSB8fCAnZXhwZW5zZScsIHJlY3VycmVuY2U6IGZvcm0ucmVjdXJyZW5jZSB8fCAnbW9udGhseScsIG5hbWU6IGZvcm0ubmFtZS50cmltKCksIGFtb3VudDogTnVtYmVyKGZvcm0uYW1vdW50KSwgY2F0ZWdvcnk6IGZvcm0uY2F0ZWdvcnkudHJpbSgpLCBwYXltZW50X21ldGhvZDogZm9ybS5wYXltZW50X21ldGhvZC50cmltKCksIG1lbW86IGZvcm0ubWVtby50cmltKCkgfTtcclxuICAgICAgICBpZiAoIWRhdGEubmFtZSB8fCAhZGF0YS5jYXRlZ29yeSB8fCAhZGF0YS5wYXltZW50X21ldGhvZCkgeyBzZXRFcnJvcign7J2066aELCDtla3rqqksIOqysOygnCDsiJjri6jsnYQg7J6F66Cl7ZW0IOyjvOyEuOyalC4nKTsgcmV0dXJuOyB9XHJcbiAgICAgICAgaWYgKCFOdW1iZXIuaXNTYWZlSW50ZWdlcihkYXRhLmFtb3VudCkgfHwgZGF0YS5hbW91bnQgPD0gMCkgeyBzZXRFcnJvcign6riI7JWh7J2AIDDrs7Tri6Qg7YGwIOybkCDri6jsnIQg7KCV7IiY7Jes7JW8IO2VqeuLiOuLpC4nKTsgcmV0dXJuOyB9XHJcbiAgICAgICAgY29uc3QgcGFyc2VkU3RhcnREYXRlID0gbmV3IERhdGUoYCR7c3RhcnREYXRlfVQwMDowMDowMFpgKTtcclxuICAgICAgICBpZiAoIS9eXFxkezR9LVxcZHsyfS1cXGR7Mn0kLy50ZXN0KHN0YXJ0RGF0ZSkgfHwgTnVtYmVyLmlzTmFOKHBhcnNlZFN0YXJ0RGF0ZS5nZXRUaW1lKCkpIHx8IHBhcnNlZFN0YXJ0RGF0ZS50b0lTT1N0cmluZygpLnNsaWNlKDAsIDEwKSAhPT0gc3RhcnREYXRlKSB7IHNldEVycm9yKCfsmKzrsJTrpbgg7Iuc7J6R7J287J2EIOyeheugpe2VtCDso7zshLjsmpQuJyk7IHJldHVybjsgfVxyXG4gICAgICAgIGlmICghTnVtYmVyLmlzSW50ZWdlcihkYXRhLmR1ZV9kYXkpIHx8IGRhdGEuZHVlX2RheSA8IDEgfHwgZGF0YS5kdWVfZGF5ID4gMzEgfHwgIU51bWJlci5pc0ludGVnZXIoZGF0YS5kdWVfbW9udGgpIHx8IGRhdGEuZHVlX21vbnRoISA8IDEgfHwgZGF0YS5kdWVfbW9udGghID4gMTIpIHsgc2V0RXJyb3IoJ+yYiOygleydvCDrmJDripQg7Jew6rCEIOyYiOyglSDsm5TsnYQg7ZmV7J247ZW0IOyjvOyEuOyalC4nKTsgcmV0dXJuOyB9XHJcbiAgICAgICAgdHJ5IHtcclxuICAgICAgICAgICAgaWYgKGVkaXRpbmdJZCkgZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS51cGRhdGUoZWRpdGluZ0lkLCBkYXRhKTsgZWxzZSBmaXhlZEV4cGVuc2VSZXBvc2l0b3J5LmNyZWF0ZShkYXRhKTtcclxuICAgICAgICAgICAgcmVmcmVzaCgpOyBzZXRGb3JtKG51bGwpOyBzZXRFZGl0aW5nSWQobnVsbCk7IHNldEVycm9yKCcnKTsgc2V0Tm90aWNlKGVkaXRpbmdJZCA/ICfsoJXquLAg7ZWt66qp7J2EIOyImOygle2WiOyKteuLiOuLpC4g7J2066+4IOyDneyEseuQnCDqsbDrnpgg6riw66Gd7J2AIOycoOyngOuQqeuLiOuLpC4nIDogJ+ygleq4sCDtla3rqqnsnYQg7KCA7J6l7ZaI7Iq164uI64ukLiDqsbDrnpjripQg66+466as67O06riwIOyDge2DnOydtOupsCDslYTsp4Eg7IOd7ISx65CY7KeAIOyViuyVmOyKteuLiOuLpC4nKTtcclxuICAgICAgICB9IGNhdGNoIChzYXZlRXJyb3IpIHsgc2V0RXJyb3Ioc2F2ZUVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyBzYXZlRXJyb3IubWVzc2FnZSA6ICfsoJXquLAg7ZWt66qp7J2EIOyggOyepe2VmOyngCDrqrvtlojsirXri4jri6QuJyk7IH1cclxuICAgIH07XHJcbiAgICBjb25zdCB0b2dnbGVBY3RpdmUgPSAoaXRlbTogRml4ZWRFeHBlbnNlKSA9PiB7XHJcbiAgICAgICAgdHJ5IHtcclxuICAgICAgICAgICAgY29uc3QgeyBpZCwgY3JlYXRlZF9hdDogX2NyZWF0ZWRBdCwgdXBkYXRlZF9hdDogX3VwZGF0ZWRBdCwgLi4ucmVzdCB9ID0gaXRlbTtcclxuICAgICAgICAgICAgZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS51cGRhdGUoaWQsIHsgLi4ucmVzdCwgdHlwZTogaXRlbS50eXBlIHx8ICdleHBlbnNlJywgcmVjdXJyZW5jZTogaXRlbS5yZWN1cnJlbmNlIHx8ICdtb250aGx5Jywgc3RhcnRfZGF0ZTogaXRlbS5zdGFydF9kYXRlIHx8IGAke21vbnRofS0wMWAsIGR1ZV9tb250aDogaXRlbS5kdWVfbW9udGggfHwgZGF0ZU1vbnRoKGl0ZW0uc3RhcnRfZGF0ZSB8fCBgJHttb250aH0tMDFgKSwgYWN0aXZlOiAhaXRlbS5hY3RpdmUgfSk7XHJcbiAgICAgICAgICAgIHJlZnJlc2goKTsgc2V0Tm90aWNlKGl0ZW0uYWN0aXZlID8gYOKAmCR7aXRlbS5uYW1lfeKAmeydhCjrpbwpIOu5hO2ZnOyEse2ZlO2WiOyKteuLiOuLpC5gIDogYOKAmCR7aXRlbS5uYW1lfeKAmeydhCjrpbwpIO2ZnOyEse2ZlO2WiOyKteuLiOuLpC5gKTsgc2V0RXJyb3IoJycpO1xyXG4gICAgICAgIH0gY2F0Y2ggKHRvZ2dsZUVycm9yKSB7IHNldEVycm9yKHRvZ2dsZUVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyB0b2dnbGVFcnJvci5tZXNzYWdlIDogJ+yDge2DnOulvCDrs4Dqsr3tlZjsp4Ag66q77ZaI7Iq164uI64ukLicpOyB9XHJcbiAgICB9O1xyXG4gICAgY29uc3QgZGVsZXRlSXRlbSA9IChpdGVtOiBGaXhlZEV4cGVuc2UpID0+IHtcclxuICAgICAgICBpZiAoIXdpbmRvdy5jb25maXJtKGDigJgke2l0ZW0ubmFtZX3igJkg7KCV6riwIO2VreuqqeydhCDsgq3soJztlaDquYzsmpQ/IOyDneyEseuQnCDqsbDrnpgg6riw66Gd7J2AIOyCreygnOuQmOyngCDslYrsirXri4jri6QuYCkpIHJldHVybjtcclxuICAgICAgICB0cnkgeyBmaXhlZEV4cGVuc2VSZXBvc2l0b3J5LmRlbGV0ZShpdGVtLmlkKTsgcmVmcmVzaCgpOyBzZXROb3RpY2UoJ+ygleq4sCDtla3rqqnsnYQg7IKt7KCc7ZaI7Iq164uI64ukLiDquLDsobQg6rGw656YIOq4sOuhneydgCDsnKDsp4DrkKnri4jri6QuJyk7IHNldEVycm9yKCcnKTsgfVxyXG4gICAgICAgIGNhdGNoIChkZWxldGVFcnJvcikgeyBzZXRFcnJvcihkZWxldGVFcnJvciBpbnN0YW5jZW9mIEVycm9yID8gZGVsZXRlRXJyb3IubWVzc2FnZSA6ICfsoJXquLAg7ZWt66qp7J2EIOyCreygnO2VmOyngCDrqrvtlojsirXri4jri6QuJyk7IH1cclxuICAgIH07XHJcbiAgICBjb25zdCBnZW5lcmF0ZSA9IGFzeW5jICgpID0+IHtcclxuICAgICAgICBpZiAoYnVzeSB8fCBwZW5kaW5nT2NjdXJyZW5jZXMubGVuZ3RoID09PSAwKSByZXR1cm47XHJcbiAgICAgICAgY29uc3QgZGVzY3JpcHRpb24gPSBwZW5kaW5nT2NjdXJyZW5jZXMubWFwKChyb3cpID0+IGAke3R5cGVOYW1lKHJvdy5pdGVtLnR5cGUgfHwgJ2V4cGVuc2UnKX0gwrcgJHtyb3cuaXRlbS5uYW1lfSDCtyAke3Jvdy5kYXRlfSDCtyAke2N1cnJlbmN5KHJvdy5pdGVtLmFtb3VudCl97JuQJHtyb3cuc3RhdHVzID09PSAncGVuZGluZycgPyAnIMK3IOyggOyepSDtmZXsnbgg7ZuEIOyViOyghO2VmOqyjCDsnqzsi5zrj4QnIDogJyd9YCkuam9pbignXFxuJyk7XHJcbiAgICAgICAgY29uc3QgdG90YWxzID0gcGVuZGluZ09jY3VycmVuY2VzLnJlZHVjZSgoc3VtLCByb3cpID0+IHsgY29uc3QgdHlwZSA9IHJvdy5pdGVtLnR5cGUgfHwgJ2V4cGVuc2UnOyBzdW1bdHlwZV0gKz0gQmlnSW50KHJvdy5pdGVtLmFtb3VudCk7IHJldHVybiBzdW07IH0sIHsgaW5jb21lOiAwbiwgZXhwZW5zZTogMG4sIHNhdmluZzogMG4gfSk7XHJcbiAgICAgICAgaWYgKCF3aW5kb3cuY29uZmlybShgJHttb250aExhYmVsKG1vbnRoKX0g7KCV6riwIOqxsOuemCAke3BlbmRpbmdPY2N1cnJlbmNlcy5sZW5ndGh96rG07J2EIOyDneyEse2VqeuLiOuLpC5cXG7siJjsnoUgJHtjdXJyZW5jeSh0b3RhbHMuaW5jb21lKX3sm5Agwrcg7IaM67mEIOyngOy2nCAke2N1cnJlbmN5KHRvdGFscy5leHBlbnNlKX3sm5Agwrcg7KCA7LaVIOqzhO2ajSAke2N1cnJlbmN5KHRvdGFscy5zYXZpbmcpfeybkFxcblxcbiR7ZGVzY3JpcHRpb259XFxuXFxu7KCA7J6l7ZWg6rmM7JqUP2ApKSByZXR1cm47XHJcbiAgICAgICAgc2V0QnVzeSh0cnVlKTsgc2V0RXJyb3IoJycpOyBzZXROb3RpY2UoJycpO1xyXG4gICAgICAgIGNvbnN0IGNyZWF0ZWQ6IFRyYW5zYWN0aW9uUmVjb3JkW10gPSBbXTtcclxuICAgICAgICBjb25zdCBmYWlsdXJlczogc3RyaW5nW10gPSBbXTtcclxuICAgICAgICBmb3IgKGNvbnN0IHJvdyBvZiBwZW5kaW5nT2NjdXJyZW5jZXMpIHtcclxuICAgICAgICAgICAgY29uc3QgaXRlbSA9IHJvdy5pdGVtO1xyXG4gICAgICAgICAgICBjb25zdCBraW5kID0gbGVnYWN5S2luZChpdGVtKTtcclxuICAgICAgICAgICAgY29uc3Qgc25hcHNob3Q6IEZpeGVkRXhwZW5zZVRyYW5zYWN0aW9uU25hcHNob3QgPSB7XHJcbiAgICAgICAgICAgICAgICBuYW1lOiBpdGVtLm5hbWUsIGRhdGU6IHJvdy5kYXRlLCBhbW91bnQ6IGl0ZW0uYW1vdW50LCBjYXRlZ29yeTogaXRlbS5jYXRlZ29yeSwgcGF5bWVudF9tZXRob2Q6IGl0ZW0ucGF5bWVudF9tZXRob2QsXHJcbiAgICAgICAgICAgICAgICBtZW1vOiBbaXRlbS5tZW1vLCBpdGVtLnR5cGUgPT09ICdzYXZpbmcnID8gYOygleq4sCDsoIDstpUg6rOE7ZqNIOuCqeyehTogJHtpdGVtLm5hbWV9ICjsnpDsgrAg7J207LK0IOyVhOuLmClgIDogYOygleq4sCAke2l0ZW0udHlwZSA9PT0gJ2luY29tZScgPyAn7IiY7J6FJyA6ICfsp4DstpwnfTogJHtpdGVtLm5hbWV9YF0uZmlsdGVyKEJvb2xlYW4pLmpvaW4oJyDCtyAnKSwga2luZCxcclxuICAgICAgICAgICAgfTtcclxuICAgICAgICAgICAgdHJ5IHtcclxuICAgICAgICAgICAgICAgIGNvbnN0IHJlc2VydmF0aW9uID0gZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS5nZW5lcmF0aW9uU3RhdHVzKG1vbnRoLCBpdGVtLmlkLCByb3cuZGF0ZSkgfHwgYXdhaXQgZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS5yZXNlcnZlR2VuZXJhdGlvbihtb250aCwgaXRlbS5pZCwgc25hcHNob3QsIHJvdy5kYXRlKTtcclxuICAgICAgICAgICAgICAgIGlmICghcmVzZXJ2YXRpb24pIGNvbnRpbnVlO1xyXG4gICAgICAgICAgICAgICAgY29uc3QgcmVjb3JkID0gYXdhaXQgdHJhbnNhY3Rpb25SZXBvc2l0b3J5LmNyZWF0ZSh7IGRhdGU6IHJlc2VydmF0aW9uLnNuYXBzaG90LmRhdGUsIGFtb3VudDogcmVzZXJ2YXRpb24uc25hcHNob3QuYW1vdW50LCBjYXRlZ29yeTogcmVzZXJ2YXRpb24uc25hcHNob3QuY2F0ZWdvcnksIHBheW1lbnRfbWV0aG9kOiByZXNlcnZhdGlvbi5zbmFwc2hvdC5wYXltZW50X21ldGhvZCwgbWVtbzogcmVzZXJ2YXRpb24uc25hcHNob3QubWVtbywga2luZDogcmVzZXJ2YXRpb24uc25hcHNob3Qua2luZCB8fCBraW5kIH0sIHsgaWRlbXBvdGVuY3lJZDogcmVzZXJ2YXRpb24udHJhbnNhY3Rpb25faWQgfSk7XHJcbiAgICAgICAgICAgICAgICBpZiAoIWNyZWF0ZWQuc29tZSgoZXhpc3RpbmcpID0+IGV4aXN0aW5nLmlkID09PSByZWNvcmQuaWQpKSBjcmVhdGVkLnB1c2gocmVjb3JkKTtcclxuICAgICAgICAgICAgICAgIGZpeGVkRXhwZW5zZVJlcG9zaXRvcnkubWFya0dlbmVyYXRlZChtb250aCwgaXRlbS5pZCwgcmVzZXJ2YXRpb24udHJhbnNhY3Rpb25faWQsIHJvdy5kYXRlKTtcclxuICAgICAgICAgICAgfSBjYXRjaCAoZ2VuZXJhdGlvbkVycm9yKSB7XHJcbiAgICAgICAgICAgICAgICB0cnkge1xyXG4gICAgICAgICAgICAgICAgICAgIGNvbnN0IHNhdmVkID0gYXdhaXQgdHJhbnNhY3Rpb25SZXBvc2l0b3J5Lmxpc3QoeyBmcm9tRGF0ZTogYCR7bW9udGh9LTAxYCwgdG9EYXRlOiBgJHttb250aH0tMzFgIH0pO1xyXG4gICAgICAgICAgICAgICAgICAgIGNvbnN0IGV4aXN0aW5nID0gc2F2ZWQuZmluZCgocmVjb3JkKSA9PiByZWNvcmQuaWQgPT09IHJvdy50cmFuc2FjdGlvbklkKTtcclxuICAgICAgICAgICAgICAgICAgICBpZiAoZXhpc3RpbmcpIHsgaWYgKCFjcmVhdGVkLnNvbWUoKHJlY29yZCkgPT4gcmVjb3JkLmlkID09PSBleGlzdGluZy5pZCkpIGNyZWF0ZWQucHVzaChleGlzdGluZyk7IGZpeGVkRXhwZW5zZVJlcG9zaXRvcnkubWFya0dlbmVyYXRlZChtb250aCwgaXRlbS5pZCwgZXhpc3RpbmcuaWQsIHJvdy5kYXRlKTsgfVxyXG4gICAgICAgICAgICAgICAgICAgIGVsc2UgZmFpbHVyZXMucHVzaChgJHtpdGVtLm5hbWV9ICgke3Jvdy5kYXRlfSk6ICR7Z2VuZXJhdGlvbkVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyBnZW5lcmF0aW9uRXJyb3IubWVzc2FnZSA6ICfsoIDsnqUg7Iuk7YyoJ31gKTtcclxuICAgICAgICAgICAgICAgIH0gY2F0Y2ggeyBmYWlsdXJlcy5wdXNoKGAke2l0ZW0ubmFtZX0gKCR7cm93LmRhdGV9KTog6rGw656YIOyggOyepSDqsrDqs7zrpbwg7ZmV7J247ZWY7KeAIOuqu+2WiOyKteuLiOuLpC5gKTsgfVxyXG4gICAgICAgICAgICB9XHJcbiAgICAgICAgfVxyXG4gICAgICAgIGlmIChjcmVhdGVkLmxlbmd0aCkgb25UcmFuc2FjdGlvbnNDcmVhdGVkKGNyZWF0ZWQpO1xyXG4gICAgICAgIHRyeSB7IHJlZnJlc2goKTsgfSBjYXRjaCAocmVmcmVzaEVycm9yKSB7IGZhaWx1cmVzLnB1c2gocmVmcmVzaEVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyByZWZyZXNoRXJyb3IubWVzc2FnZSA6ICfsg4Htg5zrpbwg7IOI66GcIOu2iOufrOyYpOyngCDrqrvtlojsirXri4jri6QuJyk7IH1cclxuICAgICAgICBpZiAoZmFpbHVyZXMubGVuZ3RoKSBzZXRFcnJvcihg7J2867aAIO2VreuqqSDsspjrpqwg7Iuk7YyoOiAke2ZhaWx1cmVzLmpvaW4oJyAvICcpfWApO1xyXG4gICAgICAgIGVsc2UgaWYgKGNyZWF0ZWQubGVuZ3RoKSBzZXROb3RpY2UoYCR7Y3JlYXRlZC5sZW5ndGh96rG07J2EIOqxsOuemOyXkCDrsJjsmIHtlojsirXri4jri6QuIOyggOy2leydgCDqs4Ttmo0g64Kp7J6FIOq4sOuhneydtOupsCDsnpDsgrAg7J207LK066W8IOydmOuvuO2VmOyngCDslYrsirXri4jri6QuYCk7XHJcbiAgICAgICAgZWxzZSBzZXROb3RpY2UoJ+yDneyEse2VoCDtla3rqqnsnbQg7JeG6rGw64KYIOydtOuvuCDrqqjrkZAg7IOd7ISx65CY7JeI7Iq164uI64ukLicpO1xyXG4gICAgICAgIHNldEJ1c3koZmFsc2UpO1xyXG4gICAgfTtcclxuXHJcbiAgICBjb25zdCBvcGVuQ3JlYXRlTWVudSA9ICgpID0+IHNldFNob3dUeXBlRGlhbG9nKHRydWUpO1xyXG4gICAgY29uc3QgY2hvb3NlQ3JlYXRlVHlwZSA9ICh0eXBlOiBSZWN1cnJpbmdUeXBlKSA9PiB7IHNldFNob3dUeXBlRGlhbG9nKGZhbHNlKTsgb3BlbkNyZWF0ZSh0eXBlKTsgfTtcclxuICAgIGNvbnN0IGdlbmVyYXRlZEFtb3VudCA9ICh0eXBlOiBSZWN1cnJpbmdUeXBlKSA9PiB0b3RhbHNbdHlwZV0uY29uZmlybWVkO1xyXG4gICAgY29uc3QgcHJldmlld0Ftb3VudCA9ICh0eXBlOiBSZWN1cnJpbmdUeXBlKSA9PiB0b3RhbHNbdHlwZV0ucHJldmlldztcclxuXHJcbiAgICByZXR1cm4gPHNlY3Rpb24gY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1jYXJkIHJlY3VycmluZy1tYW5hZ2VyXCIgYXJpYS1sYWJlbGxlZGJ5PVwiZml4ZWQtZXhwZW5zZS10aXRsZVwiPlxyXG4gICAgICAgIDxoZWFkZXIgY2xhc3NOYW1lPVwicmVjdXJyaW5nLXBhZ2UtaGVhZGluZ1wiPlxyXG4gICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cInJlY3VycmluZy1wYWdlLXRpdGxlXCI+PHAgY2xhc3NOYW1lPVwiZXllYnJvd1wiPlJFQ1VSUklORyBQTEFOUzwvcD48aDIgaWQ9XCJmaXhlZC1leHBlbnNlLXRpdGxlXCI+7KCV6riwIOqxsOuemCDqtIDrpqw8L2gyPjxwPuygleq4sOyggeycvOuhnCDrsJjrs7XrkJjripQg7IiY7J6Fwrfsp4DstpzCt+yggOy2lSDqs4Ttmo3snYQg7ZWc6rOz7JeQ7IScIOq0gOumrO2VqeuLiOuLpC48L3A+PC9kaXY+XHJcbiAgICAgICAgICAgIDxidXR0b24gY2xhc3NOYW1lPVwicHJpbWFyeS1idXR0b24gcmVjdXJyaW5nLW1haW4tYWRkXCIgdHlwZT1cImJ1dHRvblwiIG9uQ2xpY2s9e29wZW5DcmVhdGVNZW51fT7soJXquLAg7ZWt66qpIOy2lOqwgDwvYnV0dG9uPlxyXG4gICAgICAgIDwvaGVhZGVyPlxyXG4gICAgICAgIDxwIGNsYXNzTmFtZT1cInJlY3VycmluZy1ub3RpY2VcIj48c3BhbiBhcmlhLWhpZGRlbj1cInRydWVcIj5pPC9zcGFuPiDsoIDsnqXrp4zsnLzroZwg6rGw656Y6rCAIOyDneyEseuQmOyngCDslYrsirXri4jri6QuIOyDneyEseydgCDtmZXsnbgg7ZuEIOynhO2WieuQqeuLiOuLpC48L3A+XHJcbiAgICAgICAge2Vycm9yICYmIDxwIGNsYXNzTmFtZT1cImZpeGVkLWV4cGVuc2UtbWVzc2FnZSBlcnJvclwiIHJvbGU9XCJhbGVydFwiPntlcnJvcn08L3A+fXtub3RpY2UgJiYgPHAgY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1tZXNzYWdlXCIgcm9sZT1cInN0YXR1c1wiPntub3RpY2V9PC9wPn1cclxuICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cInJlY3VycmluZy1zdW1tYXJ5LWdyaWRcIiBhcmlhLWxhYmVsPXtgJHttb250aExhYmVsKG1vbnRoKX0g7KCV6riwIOyYiOygleyVoWB9PlxyXG4gICAgICAgICAgICB7KFtbJ2luY29tZScsICfsmIjsg4Eg7IiY7J6FJywgJ2luY29tZSddLCBbJ2V4cGVuc2UnLCAn7JiI7IOBIOqzoOyglSDsp4DstpwnLCAnZXhwZW5zZSddLCBbJ3NhdmluZycsICfsmIjsg4Eg7KCA7LaVIOuCqeyehScsICdzYXZpbmcnXV0gYXMgY29uc3QpLm1hcCgoW3R5cGUsIGxhYmVsLCB0b25lXSkgPT4gPGFydGljbGUgY2xhc3NOYW1lPXtgcmVjdXJyaW5nLXN1bW1hcnktY2FyZCAke3RvbmV9YH0ga2V5PXt0eXBlfT48c21hbGw+e2xhYmVsfTwvc21hbGw+PHN0cm9uZz57Y3VycmVuY3kodG90YWxzW3R5cGVdLmV4cGVjdGVkKX08aT7sm5A8L2k+PC9zdHJvbmc+PGRpdiBjbGFzc05hbWU9XCJyZWN1cnJpbmctc3VtbWFyeS1icmVha2Rvd25cIj48c3Bhbj48Yj7sg53shLEg7JmE66OMPC9iPjxzdHJvbmc+e2N1cnJlbmN5KGdlbmVyYXRlZEFtb3VudCh0eXBlKSl9PGk+7JuQPC9pPjwvc3Ryb25nPjwvc3Bhbj48c3Bhbj48Yj7rr7jrpqzrs7TquLA8L2I+PHN0cm9uZz57Y3VycmVuY3kocHJldmlld0Ftb3VudCh0eXBlKSl9PGk+7JuQPC9pPjwvc3Ryb25nPjwvc3Bhbj48L2Rpdj48L2FydGljbGU+KX1cclxuICAgICAgICAgICAgPGFydGljbGUgY2xhc3NOYW1lPVwicmVjdXJyaW5nLXN1bW1hcnktY2FyZCBuZXh0XCI+PHNtYWxsPuyEoO2DnSDsm5Qg66+466as67O06riw7J2YIOqwgOyepSDqsIDquYzsmrQg7J287KCVPC9zbWFsbD48c3Ryb25nPntuZXh0T2NjdXJyZW5jZSA/IG5leHRPY2N1cnJlbmNlLml0ZW0ubmFtZSA6ICfsmIjsoJUg7JeG7J2MJ308L3N0cm9uZz48ZGl2IGNsYXNzTmFtZT1cInJlY3VycmluZy1uZXh0LW1ldGFcIj48c3Bhbj57bmV4dE9jY3VycmVuY2UgPyB0eXBlTmFtZShuZXh0T2NjdXJyZW5jZS5pdGVtLnR5cGUgfHwgJ2V4cGVuc2UnKSA6ICftmZzshLEg7J287KCVIOyXhuydjCd9PC9zcGFuPntuZXh0T2NjdXJyZW5jZSA/IDx0aW1lIGRhdGVUaW1lPXtuZXh0T2NjdXJyZW5jZS5kYXRlfT57bmV4dE9jY3VycmVuY2UuZGF0ZX08L3RpbWU+IDogPHNwYW4+6rGw656YIOyDneyEsSDsl6zrtoDripQg67CY67O1IO2VreuqqSDrqqnroZ3sl5DshJwg7ZmV7J24PC9zcGFuPn08L2Rpdj48L2FydGljbGU+XHJcbiAgICAgICAgPC9kaXY+XHJcbiAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJyZWN1cnJpbmctbGlzdC1zZWN0aW9uXCI+XHJcbiAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwicmVjdXJyaW5nLWxpc3QtaGVhZGluZ1wiPjxkaXY+PGgzPuuTseuhnSDtla3rqqk8L2gzPjxzcGFuPnt2aXNpYmxlSXRlbXMubGVuZ3RofeqxtDwvc3Bhbj48L2Rpdj48ZGl2IGNsYXNzTmFtZT1cInJlY3VycmluZy10YWJzXCIgcm9sZT1cImdyb3VwXCIgYXJpYS1sYWJlbD1cIuygleq4sCDtla3rqqkg7Jyg7ZiVIO2VhO2EsFwiPnsoW1snYWxsJywgJ+yghOyytCddLCBbJ2V4cGVuc2UnLCAn6rOg7KCVIOyngOy2nCddLCBbJ2luY29tZScsICfqs6DsoJUg7IiY7J6FJ10sIFsnc2F2aW5nJywgJ+yggOy2lcK37KCB6riIJ11dIGFzIGNvbnN0KS5tYXAoKFt2YWx1ZSwgbGFiZWxdKSA9PiA8YnV0dG9uIGtleT17dmFsdWV9IHR5cGU9XCJidXR0b25cIiBjbGFzc05hbWU9e2ZpbHRlclR5cGUgPT09IHZhbHVlID8gJ2FjdGl2ZScgOiAnJ30gYXJpYS1wcmVzc2VkPXtmaWx0ZXJUeXBlID09PSB2YWx1ZX0gb25DbGljaz17KCkgPT4gc2V0RmlsdGVyVHlwZSh2YWx1ZSl9PntsYWJlbH08L2J1dHRvbj4pfTwvZGl2PjwvZGl2PlxyXG4gICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cImZpeGVkLWV4cGVuc2UtbGlzdFwiIGFyaWEtbGFiZWw9XCLsoJXquLAg7ZWt66qpIOuqqeuhnVwiPnt2aXNpYmxlSXRlbXMubGVuZ3RoID8gdmlzaWJsZUl0ZW1zLm1hcCgoaXRlbSkgPT4geyBjb25zdCBuZXh0RGF0ZSA9IGdldE5leHRSZWN1cnJpbmdEYXRlKGl0ZW0sIHRvZGF5KTsgY29uc3QgbmV4dFN0YXR1cyA9IG5leHREYXRlID8gZml4ZWRFeHBlbnNlUmVwb3NpdG9yeS5nZW5lcmF0aW9uU3RhdHVzKG5leHREYXRlLnNsaWNlKDAsIDcpLCBpdGVtLmlkLCBuZXh0RGF0ZSkgOiBudWxsOyBjb25zdCBvdmVyZHVlID0gb2NjdXJyZW5jZXMuZmluZCgocm93KSA9PiByb3cuaXRlbS5pZCA9PT0gaXRlbS5pZCAmJiByb3cuZGF0ZSA8IHRvZGF5ICYmIHJvdy5zdGF0dXMgIT09ICdjb21wbGV0ZWQnKTsgcmV0dXJuIDxhcnRpY2xlIGNsYXNzTmFtZT17YGZpeGVkLWV4cGVuc2Utcm93ICR7IWl0ZW0uYWN0aXZlID8gJ2luYWN0aXZlJyA6ICcnfWB9IGtleT17aXRlbS5pZH0+PGRpdiBjbGFzc05hbWU9XCJmaXhlZC1leHBlbnNlLWluZm9cIj48ZGl2IGNsYXNzTmFtZT1cImZpeGVkLWV4cGVuc2UtbmFtZVwiPjxzdHJvbmc+e2l0ZW0ubmFtZX08L3N0cm9uZz48c3BhbiBjbGFzc05hbWU9e2BmaXhlZC1leHBlbnNlLXBpbGwgJHtpdGVtLmFjdGl2ZSA/ICdhY3RpdmUnIDogJyd9YH0+e2l0ZW0uYWN0aXZlID8gJ+2ZnOyEsScgOiAn67mE7Zmc7ISxJ308L3NwYW4+PHNwYW4gY2xhc3NOYW1lPVwicmVjdXJyaW5nLXR5cGUtcGlsbFwiPnt0eXBlTmFtZShpdGVtLnR5cGUgfHwgJ2V4cGVuc2UnKX08L3NwYW4+PC9kaXY+PHA+e3JlY3VycmVuY2VOYW1lKGl0ZW0ucmVjdXJyZW5jZSB8fCAnbW9udGhseScpfSDCtyDsi5zsnpEge2l0ZW0uc3RhcnRfZGF0ZSB8fCBgJHttb250aH0tMDFgfSDCtyB7aXRlbS5yZWN1cnJlbmNlID09PSAnd2Vla2x5JyA/IFsn7JuUJywgJ+2ZlCcsICfsiJgnLCAn66qpJywgJ+q4iCcsICfthqAnLCAn7J28J11bKGl0ZW0uZHVlX2RheSAtIDEpICUgN10gKyAn7JqU7J28JyA6IGAke2l0ZW0ucmVjdXJyZW5jZSA9PT0gJ3llYXJseScgPyBgJHtpdGVtLmR1ZV9tb250aCB8fCBkYXRlTW9udGgoaXRlbS5zdGFydF9kYXRlIHx8IGAke21vbnRofS0wMWApfeyblCBgIDogJyd9JHtpdGVtLmR1ZV9kYXl97J28YH0gwrcge2l0ZW0uY2F0ZWdvcnl9IMK3IHtpdGVtLnBheW1lbnRfbWV0aG9kfXtpdGVtLm1lbW8gPyBgIMK3ICR7aXRlbS5tZW1vfWAgOiAnJ308L3A+PGI+e2N1cnJlbmN5KGl0ZW0uYW1vdW50KX3sm5AgLyB7cmVjdXJyZW5jZU5hbWUoaXRlbS5yZWN1cnJlbmNlIHx8ICdtb250aGx5Jyl9PC9iPjxkaXYgY2xhc3NOYW1lPVwicmVjdXJyaW5nLWl0ZW0tbmV4dFwiPjxzcGFuPuuLpOydjCDsmIjsoJXsnbwgPHN0cm9uZz57bmV4dERhdGUgfHwgJ+yYiOyglSDsl4bsnYwnfTwvc3Ryb25nPjwvc3Bhbj48c3BhbiBjbGFzc05hbWU9e25leHRTdGF0dXM/LnN0YXR1cyA9PT0gJ2NvbXBsZXRlZCcgPyAnZ2VuZXJhdGVkJyA6ICcnfT57IWl0ZW0uYWN0aXZlID8gJ+u5hO2ZnOyEsScgOiBuZXh0RGF0ZSA/IG5leHRTdGF0dXM/LnN0YXR1cyA9PT0gJ2NvbXBsZXRlZCcgPyAn7IOd7ISxIOyZhOujjCcgOiBuZXh0U3RhdHVzPy5zdGF0dXMgPT09ICdwZW5kaW5nJyA/ICfsg53shLEg7ZmV7J24IOuMgOq4sCcgOiAn66+47IOd7ISxJyA6ICfsmIjsoJUg7JeG7J2MJ308L3NwYW4+e292ZXJkdWUgJiYgPHNwYW4gY2xhc3NOYW1lPVwib3ZlcmR1ZS1zdGF0dXNcIj7sp4Drgpwg7J287KCVIOuvuOyDneyEsSDCtyB7b3ZlcmR1ZS5kYXRlfTwvc3Bhbj59PHNtYWxsPuuwmOuztSDqs4Ttmo0g6riw7KSAIMK3IOyLpOygnCDqsbDrnpjripQg7JuU67OEIOuvuOumrOuztOq4sOyXkOyEnCDtmZXsnbg8L3NtYWxsPjwvZGl2PjwvZGl2PjxkaXYgY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1hY3Rpb25zXCI+PGJ1dHRvbiB0eXBlPVwiYnV0dG9uXCIgb25DbGljaz17KCkgPT4gb3BlbkVkaXQoaXRlbSl9PuyImOyglTwvYnV0dG9uPjxidXR0b24gdHlwZT1cImJ1dHRvblwiIG9uQ2xpY2s9eygpID0+IHRvZ2dsZUFjdGl2ZShpdGVtKX0+e2l0ZW0uYWN0aXZlID8gJ+u5hO2ZnOyEse2ZlCcgOiAn7Zmc7ISx7ZmUJ308L2J1dHRvbj48YnV0dG9uIHR5cGU9XCJidXR0b25cIiBvbkNsaWNrPXsoKSA9PiBkZWxldGVJdGVtKGl0ZW0pfT7sgq3soJw8L2J1dHRvbj48L2Rpdj48L2FydGljbGU+OyB9KSA6IDxkaXYgY2xhc3NOYW1lPVwicmVjdXJyaW5nLWVtcHR5XCI+PHNwYW4gY2xhc3NOYW1lPVwicmVjdXJyaW5nLWVtcHR5LW1hcmtcIiBhcmlhLWhpZGRlbj1cInRydWVcIj7ihrs8L3NwYW4+PGg0PntpdGVtcy5sZW5ndGggPyAn7J20IOycoO2YleyXkCDrk7HroZ3rkJwg7ZWt66qp7J20IOyXhuyKteuLiOuLpCcgOiAn65Ox66Gd65CcIOygleq4sCDtla3rqqnsnbQg7JeG7Iq164uI64ukJ308L2g0PjxwPntpdGVtcy5sZW5ndGggPyAn64uk66W4IOycoO2YleydhCDshKDtg53tlZjqsbDrgpgg7J20IOycoO2YleydmCDsoJXquLAg7ZWt66qp7J2EIOy2lOqwgO2VtCDrs7TshLjsmpQuJyA6ICfqs6DsoJUg7IiY7J6FLCDsm5TshLjCt+q1rOuPheujjCDqsJnsnYAg7KeA7LacLCDsoIDstpXCt+yggeq4iCDrgqnsnoUg6rOE7ZqN7J2EIOuTseuhne2VoCDsiJgg7J6I7Iq164uI64ukLid9PC9wPjwvZGl2Pn08L2Rpdj5cclxuICAgICAgICA8L2Rpdj5cclxuICAgICAgICB7Zm9ybSAmJiA8Zm9ybSBjbGFzc05hbWU9XCJmaXhlZC1leHBlbnNlLWZvcm0gcmVjdXJyaW5nLWZvcm1cIiBvblN1Ym1pdD17c2F2ZUl0ZW19PjxkaXYgY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1mb3JtLWhlYWRpbmdcIj48aDM+e2VkaXRpbmdJZCA/ICfsoJXquLAg7ZWt66qpIOyImOyglScgOiAn7KCV6riwIO2VreuqqSDstpTqsIAnfTwvaDM+PGJ1dHRvbiB0eXBlPVwiYnV0dG9uXCIgY2xhc3NOYW1lPVwidGV4dC1idXR0b25cIiBvbkNsaWNrPXsoKSA9PiBzZXRGb3JtKG51bGwpfT7ri6vquLA8L2J1dHRvbj48L2Rpdj48ZGl2IGNsYXNzTmFtZT1cImZpeGVkLWV4cGVuc2UtZmllbGRzXCI+PGxhYmVsPuydtOumhDxpbnB1dCByZXF1aXJlZCBtYXhMZW5ndGg9ezYwfSB2YWx1ZT17Zm9ybS5uYW1lfSBvbkNoYW5nZT17KGV2ZW50KSA9PiBzZXRGb3JtKHsgLi4uZm9ybSwgbmFtZTogZXZlbnQudGFyZ2V0LnZhbHVlIH0pfSBwbGFjZWhvbGRlcj1cIuyYiDog6riJ7JesLCDsm5TshLgsIOyggeq4iFwiIC8+PC9sYWJlbD48bGFiZWw+7Jyg7ZiVPHNlbGVjdCB2YWx1ZT17Zm9ybS50eXBlfSBvbkNoYW5nZT17KGV2ZW50KSA9PiB7IGNvbnN0IHR5cGUgPSBldmVudC50YXJnZXQudmFsdWUgYXMgUmVjdXJyaW5nVHlwZTsgc2V0Rm9ybSh7IC4uLmZvcm0sIHR5cGUsIGNhdGVnb3J5OiBjYXRlZ29yaWVzLmZpbmQoKG9wdGlvbikgPT4gb3B0aW9uLmtpbmQgPT09ICh0eXBlID09PSAnaW5jb21lJyA/ICdpbmNvbWUnIDogJ2V4cGVuc2UnKSk/Lm5hbWUgfHwgKHR5cGUgPT09ICdzYXZpbmcnID8gJ+yggOy2lScgOiB0eXBlID09PSAnaW5jb21lJyA/ICfquInsl6wnIDogJ+yjvOqxsMK36rO16rO86riIJykgfSk7IH19PjxvcHRpb24gdmFsdWU9XCJleHBlbnNlXCI+6rOg7KCVIOyngOy2nDwvb3B0aW9uPjxvcHRpb24gdmFsdWU9XCJpbmNvbWVcIj7qs6DsoJUg7IiY7J6FPC9vcHRpb24+PG9wdGlvbiB2YWx1ZT1cInNhdmluZ1wiPuyggOy2lcK37KCB6riIIOqzhO2ajTwvb3B0aW9uPjwvc2VsZWN0PjwvbGFiZWw+PGxhYmVsPuq4iOyVoTxpbnB1dCByZXF1aXJlZCB0eXBlPVwibnVtYmVyXCIgbWluPVwiMVwiIHN0ZXA9XCIxXCIgaW5wdXRNb2RlPVwibnVtZXJpY1wiIHZhbHVlPXtmb3JtLmFtb3VudCB8fCAnJ30gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIGFtb3VudDogTnVtYmVyKGV2ZW50LnRhcmdldC52YWx1ZSkgfSl9IHBsYWNlaG9sZGVyPVwiMFwiIC8+PC9sYWJlbD48bGFiZWw+67Cc7IOdIOyjvOq4sDxzZWxlY3QgdmFsdWU9e2Zvcm0ucmVjdXJyZW5jZX0gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIHJlY3VycmVuY2U6IGV2ZW50LnRhcmdldC52YWx1ZSBhcyBSZWN1cnJlbmNlIH0pfT48b3B0aW9uIHZhbHVlPVwid2Vla2x5XCI+66ek7KO8PC9vcHRpb24+PG9wdGlvbiB2YWx1ZT1cIm1vbnRobHlcIj7rp6Tsm5Q8L29wdGlvbj48b3B0aW9uIHZhbHVlPVwieWVhcmx5XCI+66ek64WEPC9vcHRpb24+PC9zZWxlY3Q+PC9sYWJlbD48bGFiZWw+7Iuc7J6R7J28PGlucHV0IHJlcXVpcmVkIHR5cGU9XCJkYXRlXCIgdmFsdWU9e2Zvcm0uc3RhcnRfZGF0ZX0gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIHN0YXJ0X2RhdGU6IGV2ZW50LnRhcmdldC52YWx1ZSB9KX0gLz48L2xhYmVsPjxsYWJlbD57Zm9ybS5yZWN1cnJlbmNlID09PSAnd2Vla2x5JyA/ICfsmpTsnbwgKOyLnOyekeydvCDquLDspIApJyA6ICfsmIjsoJXsnbwnfTxzZWxlY3QgdmFsdWU9e2Zvcm0uZHVlX2RheX0gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIGR1ZV9kYXk6IE51bWJlcihldmVudC50YXJnZXQudmFsdWUpIH0pfT57KGZvcm0ucmVjdXJyZW5jZSA9PT0gJ3dlZWtseScgPyBbMSwgMiwgMywgNCwgNSwgNiwgN10gOiBBcnJheS5mcm9tKHsgbGVuZ3RoOiAzMSB9LCAoXywgaW5kZXgpID0+IGluZGV4ICsgMSkpLm1hcCgoZGF5KSA9PiA8b3B0aW9uIGtleT17ZGF5fSB2YWx1ZT17ZGF5fT57Zm9ybS5yZWN1cnJlbmNlID09PSAnd2Vla2x5JyA/IFsn7JuU7JqU7J28JywgJ+2ZlOyalOydvCcsICfsiJjsmpTsnbwnLCAn66qp7JqU7J28JywgJ+q4iOyalOydvCcsICfthqDsmpTsnbwnLCAn7J287JqU7J28J11bZGF5IC0gMV0gOiBgJHtkYXl97J28YH08L29wdGlvbj4pfTwvc2VsZWN0PjwvbGFiZWw+e2Zvcm0ucmVjdXJyZW5jZSA9PT0gJ3llYXJseScgJiYgPGxhYmVsPuunpOuFhCDsmIjsoJUg7JuUPHNlbGVjdCB2YWx1ZT17Zm9ybS5kdWVfbW9udGh9IG9uQ2hhbmdlPXsoZXZlbnQpID0+IHNldEZvcm0oeyAuLi5mb3JtLCBkdWVfbW9udGg6IE51bWJlcihldmVudC50YXJnZXQudmFsdWUpIH0pfT57QXJyYXkuZnJvbSh7IGxlbmd0aDogMTIgfSwgKF8sIGluZGV4KSA9PiBpbmRleCArIDEpLm1hcCgodmFsdWUpID0+IDxvcHRpb24ga2V5PXt2YWx1ZX0gdmFsdWU9e3ZhbHVlfT57dmFsdWV97JuUPC9vcHRpb24+KX08L3NlbGVjdD48L2xhYmVsPn08bGFiZWw+7ZWt66qpPHNlbGVjdCB2YWx1ZT17Zm9ybS5jYXRlZ29yeX0gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIGNhdGVnb3J5OiBldmVudC50YXJnZXQudmFsdWUgfSl9PnsoZm9ybS50eXBlID09PSAnaW5jb21lJyA/IGNhdGVnb3JpZXMuZmlsdGVyKChpdGVtKSA9PiBpdGVtLmtpbmQgPT09ICdpbmNvbWUnKSA6IGNhdGVnb3JpZXMuZmlsdGVyKChpdGVtKSA9PiBpdGVtLmtpbmQgPT09ICdleHBlbnNlJykpLm1hcCgoaXRlbSwgaW5kZXgpID0+IDxvcHRpb24ga2V5PXtgJHtpdGVtLm5hbWV9LSR7aW5kZXh9YH0gdmFsdWU9e2l0ZW0ubmFtZX0+e2l0ZW0ubmFtZX08L29wdGlvbj4pfXtmb3JtLnR5cGUgPT09ICdzYXZpbmcnICYmIDxvcHRpb24gdmFsdWU9XCLsoIDstpVcIj7soIDstpU8L29wdGlvbj59PC9zZWxlY3Q+PC9sYWJlbD48bGFiZWw+6rKw7KCcwrfsnoXquIgg7IiY64uoPGlucHV0IHJlcXVpcmVkIG1heExlbmd0aD17NDB9IHZhbHVlPXtmb3JtLnBheW1lbnRfbWV0aG9kfSBvbkNoYW5nZT17KGV2ZW50KSA9PiBzZXRGb3JtKHsgLi4uZm9ybSwgcGF5bWVudF9tZXRob2Q6IGV2ZW50LnRhcmdldC52YWx1ZSB9KX0gcGxhY2Vob2xkZXI9XCLqs4TsoozsnbTssrRcIiAvPjwvbGFiZWw+PGxhYmVsIGNsYXNzTmFtZT1cInJlY3VycmluZy1hY3RpdmUtZmllbGRcIj48aW5wdXQgdHlwZT1cImNoZWNrYm94XCIgY2hlY2tlZD17Zm9ybS5hY3RpdmV9IG9uQ2hhbmdlPXsoZXZlbnQpID0+IHNldEZvcm0oeyAuLi5mb3JtLCBhY3RpdmU6IGV2ZW50LnRhcmdldC5jaGVja2VkIH0pfSAvPiDtmZzshLE8L2xhYmVsPjxsYWJlbCBjbGFzc05hbWU9XCJyZWN1cnJpbmctbWVtby1maWVsZFwiPuuplOuqqDxpbnB1dCBtYXhMZW5ndGg9ezIwMH0gdmFsdWU9e2Zvcm0ubWVtb30gb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0Rm9ybSh7IC4uLmZvcm0sIG1lbW86IGV2ZW50LnRhcmdldC52YWx1ZSB9KX0gcGxhY2Vob2xkZXI9XCLshKDtg50g7J6F66ClXCIgLz48L2xhYmVsPjwvZGl2PjxkaXYgY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1mb3JtLWFjdGlvbnNcIj48YnV0dG9uIGNsYXNzTmFtZT1cInByaW1hcnktYnV0dG9uXCIgdHlwZT1cInN1Ym1pdFwiPntlZGl0aW5nSWQgPyAn7IiY7KCVIOyggOyepScgOiAn7ZWt66qpIOyggOyepSd9PC9idXR0b24+PGJ1dHRvbiB0eXBlPVwiYnV0dG9uXCIgY2xhc3NOYW1lPVwiYnVkZ2V0LWRlbGV0ZVwiIG9uQ2xpY2s9eygpID0+IHNldEZvcm0obnVsbCl9Puy3qOyGjDwvYnV0dG9uPjwvZGl2PjwvZm9ybT59XHJcbiAgICAgICAgPHNlY3Rpb24gY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1wcmV2aWV3IHJlY3VycmluZy1wcmV2aWV3XCIgYXJpYS1sYWJlbGxlZGJ5PVwicmVjdXJyaW5nLXByZXZpZXctdGl0bGVcIj48aGVhZGVyIGNsYXNzTmFtZT1cInJlY3VycmluZy1wcmV2aWV3LWhlYWRpbmdcIj48ZGl2PjxwIGNsYXNzTmFtZT1cImV5ZWJyb3dcIj5NT05USExZIE9DQ1VSUkVOQ0VTPC9wPjxoMyBpZD1cInJlY3VycmluZy1wcmV2aWV3LXRpdGxlXCI+e21vbnRoTGFiZWwobW9udGgpfSDrsJjrs7Ug7J287KCVIOuvuOumrOuztOq4sDwvaDM+PC9kaXY+PGRpdiBjbGFzc05hbWU9XCJyZWN1cnJpbmctcHJldmlldy1zdGF0c1wiPjxzcGFuPjxzbWFsbD7rr7jsg53shLE8L3NtYWxsPjxzdHJvbmc+e3BlbmRpbmdPY2N1cnJlbmNlcy5sZW5ndGh9PGk+6rG0PC9pPjwvc3Ryb25nPjxiPntjdXJyZW5jeShwZW5kaW5nT2NjdXJyZW5jZXMucmVkdWNlKChzdW0sIHJvdykgPT4gc3VtICsgQmlnSW50KHJvdy5pdGVtLmFtb3VudCksIDBuKSl97JuQPC9iPjwvc3Bhbj48c3Bhbj48c21hbGw+7IOd7ISxIOyZhOujjDwvc21hbGw+PHN0cm9uZz57Y29tcGxldGVkT2NjdXJyZW5jZXMubGVuZ3RofTxpPuqxtDwvaT48L3N0cm9uZz48Yj57Y3VycmVuY3koY29tcGxldGVkT2NjdXJyZW5jZXMucmVkdWNlKChzdW0sIHJvdykgPT4gc3VtICsgQmlnSW50KHJvdy5pdGVtLmFtb3VudCksIDBuKSl97JuQPC9iPjwvc3Bhbj48L2Rpdj48L2hlYWRlcj57b2NjdXJyZW5jZXMubGVuZ3RoID8gPGRpdiBjbGFzc05hbWU9XCJmaXhlZC1wcmV2aWV3LWxpc3RcIj57b2NjdXJyZW5jZXMubWFwKChyb3cpID0+IDxkaXYgY2xhc3NOYW1lPXtgZml4ZWQtcHJldmlldy1yb3cgcmVjdXJyaW5nLXByZXZpZXctcm93ICR7cm93LnN0YXR1cyA9PT0gJ2NvbXBsZXRlZCcgPyAnaXMtZ2VuZXJhdGVkJyA6ICcnfWB9IGtleT17YCR7cm93Lml0ZW0uaWR9LSR7cm93LmRhdGV9YH0+PHNwYW4+e3Jvdy5pdGVtLm5hbWV9PHNtYWxsPnt0eXBlTmFtZShyb3cuaXRlbS50eXBlIHx8ICdleHBlbnNlJyl9IMK3IHtyb3cuc3RhdHVzID09PSAnY29tcGxldGVkJyA/ICfqsbDrnpgg7IOd7ISxIOyZhOujjCcgOiByb3cuc3RhdHVzID09PSAncGVuZGluZycgPyAn7KCA7J6lIO2ZleyduCDtlYTsmpQnIDogJ+uvuOumrOuztOq4sOunjCd9PC9zbWFsbD48L3NwYW4+PHRpbWUgZGF0ZVRpbWU9e3Jvdy5kYXRlfT57cm93LmRhdGV9PC90aW1lPjxiIGNsYXNzTmFtZT17KHJvdy5pdGVtLnR5cGUgfHwgJ2V4cGVuc2UnKSA9PT0gJ2luY29tZScgPyAnaW5jb21lLXRleHQnIDogJ2V4cGVuc2UtdGV4dCd9Pntyb3cuaXRlbS50eXBlID09PSAnc2F2aW5nJyA/ICfsoIDstpUgJyA6IHJvdy5pdGVtLnR5cGUgPT09ICdpbmNvbWUnID8gJysnIDogJ+KIkid9e2N1cnJlbmN5KHJvdy5pdGVtLmFtb3VudCl97JuQPC9iPjwvZGl2Pil9PC9kaXY+IDogPGRpdiBjbGFzc05hbWU9XCJyZWN1cnJpbmctcHJldmlldy1lbXB0eVwiPjxwPntpdGVtcy5zb21lKChpdGVtKSA9PiBpdGVtLmFjdGl2ZSkgPyBgJHttb250aExhYmVsKG1vbnRoKX3sl5Ag7JiI7KCV65CcIOydvOygleydtCDsl4bsirXri4jri6QuYCA6ICftkZzsi5ztlaAg67CY67O1IOydvOygleydtCDsl4bsirXri4jri6QuJ308L3A+PHNwYW4+7KCV6riwIO2VreuqqeydhCDrk7HroZ3tlZjrqbQg7J206rOz7JeQ7IScIOyYiOygleydvCwg7Jyg7ZiVLCDquIjslaHqs7wg7IOd7ISxIOyDge2DnOulvCDtmZXsnbjtlaAg7IiYIOyeiOyKteuLiOuLpC48L3NwYW4+PC9kaXY+fTxmb290ZXIgY2xhc3NOYW1lPVwiZml4ZWQtZXhwZW5zZS1jcmVhdGUtZm9vdGVyXCI+PGRpdiBjbGFzc05hbWU9XCJyZWN1cnJpbmctZ2VuZXJhdGlvbi1ub3RlXCI+PHNwYW4+66+466as67O06riw64qUIOqxsOuemCDtlanqs4Tsl5Ag7Y+s7ZWo65CY7KeAIOyViuyKteuLiOuLpC48L3NwYW4+e3BlbmRpbmdPY2N1cnJlbmNlcy5sZW5ndGggPT09IDAgJiYgPHNtYWxsPuyDneyEse2VoCDrr7jrpqzrs7TquLAg7ZWt66qp7J20IOyXhuyKteuLiOuLpC48L3NtYWxsPn08L2Rpdj48YnV0dG9uIGNsYXNzTmFtZT1cInByaW1hcnktYnV0dG9uXCIgdHlwZT1cImJ1dHRvblwiIGRpc2FibGVkPXtidXN5IHx8IHBlbmRpbmdPY2N1cnJlbmNlcy5sZW5ndGggPT09IDB9IG9uQ2xpY2s9eygpID0+IHZvaWQgZ2VuZXJhdGUoKX0+e2J1c3kgPyAn7IOd7ISxIOykkeKApicgOiAn7ZmV7J24IO2bhCDrr7jrpqzrs7TquLAg7ZWt66qpIOyDneyEsSd9PC9idXR0b24+PC9mb290ZXI+PC9zZWN0aW9uPlxyXG4gICAgICAgIHtzaG93VHlwZURpYWxvZyAmJiA8ZGl2IGNsYXNzTmFtZT1cInJlY3VycmluZy10eXBlLWJhY2tkcm9wXCIgb25Nb3VzZURvd249eyhldmVudCkgPT4geyBpZiAoZXZlbnQudGFyZ2V0ID09PSBldmVudC5jdXJyZW50VGFyZ2V0KSBzZXRTaG93VHlwZURpYWxvZyhmYWxzZSk7IH19PjxzZWN0aW9uIGNsYXNzTmFtZT1cInJlY3VycmluZy10eXBlLWRpYWxvZ1wiIHJvbGU9XCJkaWFsb2dcIiBhcmlhLW1vZGFsPVwidHJ1ZVwiIGFyaWEtbGFiZWxsZWRieT1cInJlY3VycmluZy10eXBlLXRpdGxlXCI+PGRpdj48cCBjbGFzc05hbWU9XCJleWVicm93XCI+TkVXIFJFQ1VSUklORyBJVEVNPC9wPjxoMyBpZD1cInJlY3VycmluZy10eXBlLXRpdGxlXCI+65Ox66Gd7ZWgIOycoO2YleydhCDshKDtg53tlZjshLjsmpQ8L2gzPjxwPuyEoO2Dne2VnCDsnKDtmJXsl5Ag66ee64qUIOygleq4sCDtla3rqqkg7J6F66ClIOyWkeyLneydhCDsl73ri4jri6QuPC9wPjwvZGl2PjxkaXYgY2xhc3NOYW1lPVwicmVjdXJyaW5nLXR5cGUtb3B0aW9uc1wiPjxidXR0b24gdHlwZT1cImJ1dHRvblwiIG9uQ2xpY2s9eygpID0+IGNob29zZUNyZWF0ZVR5cGUoJ2V4cGVuc2UnKX0+PHN0cm9uZz7qs6DsoJUg7KeA7LacPC9zdHJvbmc+PHNwYW4+7JuU7IS4LCDqs7Xqs7zquIgsIOq1rOuPheujjDwvc3Bhbj48L2J1dHRvbj48YnV0dG9uIHR5cGU9XCJidXR0b25cIiBvbkNsaWNrPXsoKSA9PiBjaG9vc2VDcmVhdGVUeXBlKCdpbmNvbWUnKX0+PHN0cm9uZz7qs6DsoJUg7IiY7J6FPC9zdHJvbmc+PHNwYW4+6riJ7JesLCDsoJXquLAg7IiY7J6FPC9zcGFuPjwvYnV0dG9uPjxidXR0b24gdHlwZT1cImJ1dHRvblwiIG9uQ2xpY2s9eygpID0+IGNob29zZUNyZWF0ZVR5cGUoJ3NhdmluZycpfT48c3Ryb25nPuyggOy2lcK37KCB6riIPC9zdHJvbmc+PHNwYW4+67CY67O1IOyggOy2lSDrgqnsnoUg6rOE7ZqNPC9zcGFuPjwvYnV0dG9uPjwvZGl2PjxidXR0b24gdHlwZT1cImJ1dHRvblwiIGNsYXNzTmFtZT1cInRleHQtYnV0dG9uXCIgb25DbGljaz17KCkgPT4gc2V0U2hvd1R5cGVEaWFsb2coZmFsc2UpfT7st6jshow8L2J1dHRvbj48L3NlY3Rpb24+PC9kaXY+fVxyXG4gICAgPC9zZWN0aW9uPjtcclxufVxyXG4iXSwiZmlsZSI6IkM6L1VzZXJzL0QxMDU2L0Rlc2t0b3AvZGFsZ2V1bC1sZWRnZXIvc3JjL0ZpeGVkRXhwZW5zZU1hbmFnZXIudHN4In0=
